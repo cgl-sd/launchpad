@@ -55,7 +55,14 @@ final class DeckStore {
     var isRenamingFolder = false
     var swipeOffset: CGFloat = 0
     private(set) var pageTurnOffset: CGFloat = 0
-    var draggedItemID: String?
+    var dragPreview: DeckDragPreview? {
+        didSet {
+            let id = dragPreview?.item.id
+            if dragSourceID != id { dragSourceID = id }
+        }
+    }
+    private(set) var dragSourceID: String?
+    var pointerDropTarget: DeckDropTarget?
     private(set) var highlightedFolderID: String?
     var homeColumns = 7
     var homeCapacity = 28
@@ -74,6 +81,11 @@ final class DeckStore {
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var lastSuccessfulScan = Date.distantPast
     @ObservationIgnored private var folderPulse: Task<Void, Never>?
+    @ObservationIgnored var rootPointerLayout: DeckPointerLayout?
+    @ObservationIgnored var folderPointerLayout: DeckPointerLayout?
+    @ObservationIgnored var scrollContent: CGRect?
+    @ObservationIgnored var paginationFrame: CGRect?
+    @ObservationIgnored var folderPanel: CGRect?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -93,7 +105,8 @@ final class DeckStore {
     var isBrowsingFolder: Bool { !isSearching && openFolderID != nil }
     var openFolder: AppFolder? { arrangement.folders.first { $0.id == openFolderID } }
     var isPaged: Bool { isBrowsingFolder || options.browsing == .pages }
-    var canArrange: Bool { !isSearching && (openFolderID != nil || options.sort == .manual) }
+    var canArrange: Bool { !isSearching }
+    var pointerLayout: DeckPointerLayout? { isBrowsingFolder ? folderPointerLayout : rootPointerLayout }
     var hiddenApps: [InstalledApp] { apps.filter { hiddenIDs.contains($0.id) } }
     var columns: Int { isBrowsingFolder ? folderColumns : homeColumns }
     var capacity: Int { isBrowsingFolder ? folderCapacity : homeCapacity }
@@ -175,7 +188,13 @@ final class DeckStore {
         launchError = nil
         swipeOffset = 0
         pageTurnOffset = 0
-        draggedItemID = nil
+        dragPreview = nil
+        pointerDropTarget = nil
+        rootPointerLayout = nil
+        folderPointerLayout = nil
+        scrollContent = nil
+        paginationFrame = nil
+        folderPanel = nil
         if !options.rememberPage { page = 0 }
         showCount += 1
         refresh()
@@ -353,6 +372,7 @@ final class DeckStore {
             guard let targetIndex = arrangement.folders[index].appIDs.firstIndex(of: target.id) else { return false }
             arrangement.folders[index].appIDs.insert(source, at: targetIndex + (position == .after ? 1 : 0))
         } else {
+            adoptVisibleOrder()
             if sourceIsApp && position == .inside {
                 switch target {
                 case .app(let app): createFolder(containing: source, nextTo: app.id, open: false)
@@ -370,18 +390,52 @@ final class DeckStore {
     }
 
     func moveToPage(_ source: String, page targetPage: Int) {
-        guard openFolderID == nil, !isSearching, targetPage != currentPage,
-              items.contains(where: { $0.id == source }) else { return }
+        guard openFolderID == nil, !isSearching, (0..<pageCount).contains(targetPage),
+              let index = items.firstIndex(where: { $0.id == source }), index / capacity != targetPage else { return }
+        adoptVisibleOrder()
         materializeOrder()
         let remaining = items.filter { $0.id != source }
         let destination = targetPage * capacity
         removeFromLayout(source)
-        let index = remaining.indices.contains(destination)
+        let insertion = remaining.indices.contains(destination)
             ? (arrangement.order.firstIndex(of: remaining[destination].id) ?? arrangement.order.endIndex)
             : arrangement.order.endIndex
-        arrangement.order.insert(source, at: index)
+        arrangement.order.insert(source, at: insertion)
         persist()
         setPage(targetPage)
+    }
+
+    func pointerPage(at point: CGPoint) -> Int? {
+        guard let frame = paginationFrame, frame.contains(point), (2...15).contains(pageCount) else { return nil }
+        return min(pageCount - 1, Int((point.x - frame.minX) / max(1, frame.width) * CGFloat(pageCount)))
+    }
+
+    func setPointerViewport(_ viewport: CGRect, metrics: DeckGridMetrics, folder: Bool) {
+        let frame = !folder && options.browsing == .scroll ? (scrollContent ?? viewport) : viewport
+        let layout = DeckPointerLayout(viewport: viewport, content: frame, metrics: metrics, showsNames: options.showNames)
+        if folder {
+            folderPointerLayout = layout
+        } else {
+            rootPointerLayout = layout
+        }
+    }
+
+    func setPointerContent(_ content: CGRect) {
+        scrollContent = content
+        if let rootPointerLayout {
+            self.rootPointerLayout = DeckPointerLayout(
+                viewport: rootPointerLayout.viewport, content: content, metrics: rootPointerLayout.metrics,
+                showsNames: options.showNames
+            )
+        }
+    }
+
+    private func adoptVisibleOrder() {
+        guard options.sort != .manual else { return }
+        let visible = homeItems.map(\.id)
+        let ids = Set(visible)
+        arrangement.order = visible + arrangement.order.filter { !ids.contains($0) }
+        options.sort = .manual
     }
 
     private func materializeOrder() {

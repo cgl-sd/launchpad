@@ -6,13 +6,18 @@ struct DeckView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let ink = Color(red: 0.91, green: 0.94, blue: 0.98)
-    private let muted = Color(red: 0.66, green: 0.73, blue: 0.83)
     private let accent = Color(red: 0.49, green: 0.92, blue: 0.84)
 
     var body: some View {
         GeometryReader { geometry in
             screen(size: geometry.size)
         }
+        .overlay {
+            DeckDragLayer(store: store, accent: accent)
+                .allowsHitTesting(false)
+                .accessibilityHidden(true)
+        }
+        .coordinateSpace(name: DeckPointerLayout.coordinateSpace)
         .background { backdrop }
         .foregroundStyle(ink)
         .preferredColorScheme(.dark)
@@ -39,6 +44,7 @@ struct DeckView: View {
         launcher(size: size)
             .allowsHitTesting(!store.isBrowsingFolder)
             .accessibilityHidden(store.isBrowsingFolder)
+            .opacity(store.isBrowsingFolder ? 0 : 1)
             .overlayPreferenceValue(DeckFolderAnchors.self) { anchors in
                 GeometryReader { geometry in
                     folderOverlay(geometry: geometry, anchors: anchors)
@@ -53,13 +59,12 @@ struct DeckView: View {
             if store.isBrowsingFolder, let folder = store.openFolder {
                 let size = geometry.size
                 let anchor = anchors[folder.id].map { geometry[$0] }
-                Color.black.opacity(0.44)
+                Color.black.opacity(0.19)
                     .ignoresSafeArea()
                     .onTapGesture { store.openFolderID = nil }
                     .accessibilityHidden(true)
                     .transition(.opacity)
-                DeckFolderView(folder: folder, store: store, accent: accent)
-                    .frame(width: min(700, max(1, size.width - 48)), height: min(590, max(1, size.height - 58)))
+                DeckFolderView(folder: folder, store: store, accent: accent, available: size)
                     .transition(folderTransition(from: anchor, in: size))
             }
         }
@@ -72,10 +77,7 @@ struct DeckView: View {
             return .scale(scale: 0.86).combined(with: .opacity)
         }
         let offset = CGSize(width: source.midX - size.width / 2, height: source.midY - size.height / 2)
-        return .modifier(
-            active: DeckFolderMotion(scale: 0.19, offset: offset, opacity: 0.15),
-            identity: DeckFolderMotion(scale: 1, offset: .zero, opacity: 1)
-        )
+        return .scale(scale: 0.19).combined(with: .offset(offset)).combined(with: .opacity)
     }
 
     private func launcher(size: CGSize) -> some View {
@@ -91,7 +93,7 @@ struct DeckView: View {
         )
 
         return VStack(spacing: 0) {
-            header.padding(.bottom, 13)
+            DeckSearchBar(store: store, focused: $searchFocused).padding(.bottom, 19)
             DeckGrid(store: store, metrics: metrics, accent: accent)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background { Color.clear.contentShape(Rectangle()).onTapGesture(perform: closeFromBackground) }
@@ -134,86 +136,22 @@ struct DeckView: View {
         if store.options.clickOutsideToClose { store.dismiss?() }
     }
 
-    private var header: some View {
-        ZStack {
-            HStack {
-                HStack(spacing: 12) {
-                    Image(systemName: "square.grid.3x3.fill")
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundStyle(accent)
-                        .frame(width: 37, height: 37)
-                        .background(accent.opacity(0.10), in: RoundedRectangle(cornerRadius: 11))
-                        .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(accent.opacity(0.25)))
-                        .accessibilityHidden(true)
-                    Text("Launchpad")
-                        .font(.system(size: 23, weight: .semibold))
-                        .tracking(-0.65)
-                }
-                Spacer()
-                HStack(spacing: 8) {
-                    Menu {
-                        Button("Settings…") { store.showSettings?() }
-                        Divider()
-                        Picker("Sort by", selection: $store.options.sort) {
-                            ForEach(DeckSort.allCases) { sort in Text(sort.title).tag(sort) }
-                        }
-                        Picker("Display mode", selection: $store.options.display) {
-                            ForEach(DisplayMode.allCases) { mode in Text(mode.title).tag(mode) }
-                        }
-                        Picker("Browsing style", selection: $store.options.browsing) {
-                            ForEach(BrowsingMode.allCases) { mode in Text(mode.title).tag(mode) }
-                        }
-                        Divider()
-                        Button("Quit Launchpad") { NSApp.terminate(nil) }
-                    } label: {
-                        Image(systemName: "gearshape")
-                            .font(.system(size: 14, weight: .medium))
-                            .frame(width: 36, height: 36)
-                            .background(.white.opacity(0.08), in: Circle())
-                    }
-                    .menuStyle(.borderlessButton)
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .accessibilityLabel("Settings…")
-                    Button { store.dismiss?() } label: {
-                        Image(systemName: "xmark")
-                            .font(.system(size: 12, weight: .semibold))
-                            .frame(width: 36, height: 36)
-                            .background(.white.opacity(0.08), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .help("Close Launchpad")
-                    .accessibilityLabel("Close Launchpad")
-                }
-            }
+}
 
-            HStack(spacing: 11) {
-                Image(systemName: "magnifyingglass")
-                    .foregroundStyle(accent)
-                    .accessibilityHidden(true)
-                TextField("Search apps", text: $store.query)
-                    .textFieldStyle(.plain)
-                    .font(.system(size: 16))
-                    .focused($searchFocused)
-                    .onSubmit { store.activateSelection() }
-                    .accessibilityIdentifier("deckSearchField")
-                if !store.query.isEmpty {
-                    Button { store.query = ""; searchFocused = true } label: {
-                        Image(systemName: "xmark.circle.fill").foregroundStyle(muted)
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Clear search")
-                }
-            }
-            .padding(.horizontal, 15)
-            .frame(height: 46)
-            .frame(maxWidth: 400)
-            .background(.black.opacity(0.25), in: RoundedRectangle(cornerRadius: 13))
-            .overlay(RoundedRectangle(cornerRadius: 13).strokeBorder(.white.opacity(searchFocused ? 0.35 : 0.18)))
-            .padding(.horizontal, 124)
+private struct DeckDragLayer: View {
+    let store: DeckStore
+    let accent: Color
+
+    var body: some View {
+        if let preview = store.dragPreview {
+            DeckArtwork(item: preview.item, size: preview.iconSize, accent: accent)
+                .frame(width: preview.iconSize, height: preview.iconSize)
+                .scaleEffect(1.08)
+                .shadow(color: .black.opacity(0.46), radius: 12, y: 7)
+                .position(preview.point)
+                .transition(.opacity)
         }
     }
-
 }
 
 private struct FrostedBackdrop: NSViewRepresentable {

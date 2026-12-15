@@ -1,5 +1,4 @@
 import SwiftUI
-import UniformTypeIdentifiers
 
 struct DeckGrid: View {
     let store: DeckStore
@@ -12,7 +11,7 @@ struct DeckGrid: View {
 
     var body: some View {
         let items = isActive ? store.items : store.homeItems
-        let isPaged = folder || store.isPaged
+        let isPaged = folder || store.options.browsing == .pages
         let count = isPaged ? store.pageCount(for: items.count, capacity: metrics.capacity) : 1
         let requested = folder ? store.folderPage : (store.isSearching ? store.searchPage : store.page)
         let page = min(max(0, requested), count - 1)
@@ -26,6 +25,12 @@ struct DeckGrid: View {
                 scrollingGrid(items)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onGeometryChange(for: CGRect.self) { proxy in
+            proxy.frame(in: .named(DeckPointerLayout.coordinateSpace))
+        } action: { frame in
+            store.setPointerViewport(frame, metrics: metrics, folder: folder)
+        }
         .onChange(of: metrics, initial: true) { _, value in
             if folder {
                 store.folderColumns = value.columns
@@ -33,6 +38,19 @@ struct DeckGrid: View {
             } else {
                 store.homeColumns = value.columns
                 store.homeCapacity = value.capacity
+            }
+            if let layout = folder ? store.folderPointerLayout : store.rootPointerLayout {
+                store.setPointerViewport(layout.viewport, metrics: value, folder: folder)
+            }
+        }
+        .onChange(of: isPaged) { _, _ in
+            if !folder, let layout = store.rootPointerLayout {
+                store.setPointerViewport(layout.viewport, metrics: metrics, folder: false)
+            }
+        }
+        .onChange(of: store.options.showNames) { _, _ in
+            if let layout = folder ? store.folderPointerLayout : store.rootPointerLayout {
+                store.setPointerViewport(layout.viewport, metrics: metrics, folder: folder)
             }
         }
     }
@@ -72,6 +90,11 @@ struct DeckGrid: View {
         ScrollViewReader { proxy in
             ScrollView {
                 tiles(items[...])
+                    .onGeometryChange(for: CGRect.self) { proxy in
+                        proxy.frame(in: .named(DeckPointerLayout.coordinateSpace))
+                    } action: { frame in
+                        store.setPointerContent(frame)
+                    }
             }
             .onChange(of: store.selectedIndex) { _, selection in
                 guard isActive, let selection, items.indices.contains(selection) else { return }
@@ -90,7 +113,6 @@ struct DeckGrid: View {
                     item: item,
                     height: metrics.rowHeight,
                     iconSize: metrics.iconSize,
-                    tileWidth: metrics.tileWidth,
                     isSelected: isActive && (store.selectedIndex == index
                         || (store.isSearching && store.selectedIndex == nil && index == 0)),
                     accent: accent,
@@ -121,13 +143,12 @@ struct DeckPagination: View {
                         .buttonStyle(.plain)
                         .accessibilityLabel(Text("Page \(index + 1)"))
                         .accessibilityAddTraits(index == page ? .isSelected : [])
-                        .onDrop(of: [.launchpadItem], isTargeted: nil) { _ in
-                            guard store.canArrange, !store.isBrowsingFolder, let id = store.draggedItemID else { return false }
-                            store.draggedItemID = nil
-                            store.moveToPage(id, page: index)
-                            return true
-                        }
                     }
+                }
+                .onGeometryChange(for: CGRect.self) { proxy in
+                    proxy.frame(in: .named(DeckPointerLayout.coordinateSpace))
+                } action: { frame in
+                    if !store.isBrowsingFolder { store.paginationFrame = frame }
                 }
             } else {
                 HStack(spacing: 12) {

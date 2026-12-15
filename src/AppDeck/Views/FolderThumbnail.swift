@@ -1,5 +1,18 @@
 import SwiftUI
 
+struct DeckArtwork: View {
+    let item: DeckItem
+    let size: CGFloat
+    let accent: Color
+
+    var body: some View {
+        switch item {
+        case .app(let app): AppIconView(app: app)
+        case .folder(_, let apps): FolderThumbnail(apps: apps, size: size, accent: accent)
+        }
+    }
+}
+
 struct AppIconView: View {
     let app: InstalledApp
     var miniature = false
@@ -31,9 +44,9 @@ struct FolderThumbnail: View {
         let spacing = size * 0.028
         let shape = RoundedRectangle(cornerRadius: size * 0.23)
         let preview = apps.prefix(Self.capacity)
-        shape
-            .fill(accent.opacity(0.13))
-            .overlay { shape.strokeBorder(accent.opacity(0.32)) }
+        DeckGlassSurface(radius: size * 0.23)
+            .allowsHitTesting(false)
+            .overlay { shape.strokeBorder(.white.opacity(0.12)) }
             .overlay {
                 if preview.isEmpty {
                     Image(systemName: "folder").foregroundStyle(accent)
@@ -57,6 +70,5 @@ struct FolderThumbnail: View {
                     }
                 }
             }
-            .padding(size * 0.064)
     }
 }

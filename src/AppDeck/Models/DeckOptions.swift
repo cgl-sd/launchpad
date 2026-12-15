@@ -57,8 +57,8 @@ enum DeckDensity: String, CaseIterable, Identifiable, Codable {
 
     var iconSize: CGFloat {
         switch self {
-        case .comfortable: 80
-        case .compact: 66
+        case .comfortable: 79
+        case .compact: 70
         case .large: 96
         }
     }
@@ -142,7 +142,7 @@ struct DeckOptions: Codable {
     }
 
     var hideDock: Bool {
-        get { hidesDock ?? true }
+        get { hidesDock ?? false }
         set { hidesDock = newValue }
     }
 

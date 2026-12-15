@@ -1,4 +1,5 @@
 import Accelerate
+import AVFoundation
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -7,14 +8,21 @@ enum DesktopBackdrop {
     static func blurredWallpaper(at url: URL) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(
             url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary
-        ),
-        let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, CGImageSourceGetPrimaryImageIndex(source), [
+        ) else { return nil }
+        return blurredImage(from: source, index: CGImageSourceGetPrimaryImageIndex(source))
+    }
+
+    fileprivate static func blurredImage(from source: CGImageSource, index: Int) -> CGImage? {
+        guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, index, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,
             kCGImageSourceCreateThumbnailWithTransform: true,
             kCGImageSourceShouldCacheImmediately: true,
             kCGImageSourceThumbnailMaxPixelSize: 320
         ] as CFDictionary) else { return nil }
+        return blur(thumbnail)
+    }
 
+    fileprivate static func blur(_ thumbnail: CGImage) -> CGImage {
         let width = thumbnail.width
         let height = thumbnail.height
         let format = CGImageAlphaInfo.premultipliedLast.rawValue
@@ -41,5 +49,152 @@ enum DesktopBackdrop {
             swap(&input, &output)
         }
         return result.makeImage() ?? thumbnail
+    }
+}
+
+actor DesktopWallpaperPlayback {
+    struct Update: Sendable {
+        let image: CGImage?
+        let delay: Duration
+    }
+
+    private let source: CGImageSource?
+    private let primary: Int
+    private let frameDelays: [Double]
+    private let hourlyFrames: [(time: Double, index: Int)]
+    private let solarFrames: [(position: WallpaperSunPosition, index: Int)]
+    private let appearanceFrames: (light: Int?, dark: Int?)
+    private let videoAsset: AVURLAsset?
+    private let videoFrames: AVAssetImageGenerator?
+    private let start = ProcessInfo.processInfo.systemUptime
+    private var videoDuration: Double?
+    private var lastIndex: Int?
+
+    init(url: URL) {
+        if ["mov", "mp4", "m4v"].contains(url.pathExtension.lowercased()) {
+            let asset = AVURLAsset(url: url)
+            let generator = AVAssetImageGenerator(asset: asset)
+            generator.appliesPreferredTrackTransform = true
+            generator.maximumSize = CGSize(width: 320, height: 320)
+            generator.requestedTimeToleranceBefore = CMTime(seconds: 0.10, preferredTimescale: 600)
+            generator.requestedTimeToleranceAfter = CMTime(seconds: 0.10, preferredTimescale: 600)
+            videoAsset = asset
+            videoFrames = generator
+        } else {
+            videoAsset = nil
+            videoFrames = nil
+        }
+        let imageSource = videoAsset == nil
+            ? CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) : nil
+        source = imageSource
+        if let imageSource {
+            primary = CGImageSourceGetPrimaryImageIndex(imageSource)
+            frameDelays = Self.delays(in: imageSource)
+            let tags = Self.desktopTags(in: imageSource)
+            hourlyFrames = (tags["h24"]?["ti"] as? [[String: NSNumber]] ?? []).compactMap { entry in
+                guard let time = entry["t"]?.doubleValue, let index = entry["i"]?.intValue else { return nil }
+                return (time, index)
+            }.sorted { $0.time < $1.time }
+            solarFrames = (tags["solar"]?["si"] as? [[String: NSNumber]] ?? []).compactMap { entry in
+                guard let altitude = entry["a"]?.doubleValue, let azimuth = entry["z"]?.doubleValue,
+                      let index = entry["i"]?.intValue else { return nil }
+                return (WallpaperSunPosition(altitude: altitude, azimuth: azimuth), index)
+            }
+            let variants = (tags["apr"] ?? tags["h24"] ?? tags["solar"])?["ap"] as? [String: NSNumber]
+            appearanceFrames = (variants?["l"]?.intValue, variants?["d"]?.intValue)
+        } else {
+            primary = 0
+            frameDelays = []
+            hourlyFrames = []
+            solarFrames = []
+            appearanceFrames = (nil, nil)
+        }
+    }
+
+    func update(dark: Bool, now: Date = .now) async -> Update {
+        let elapsed = ProcessInfo.processInfo.systemUptime - start
+        if let videoAsset, let videoFrames {
+            if videoDuration == nil { videoDuration = try? await videoAsset.load(.duration).seconds }
+            guard let videoDuration, videoDuration.isFinite, videoDuration > 0 else {
+                return Update(image: nil, delay: .seconds(4))
+            }
+            let time = CMTime(seconds: elapsed.truncatingRemainder(dividingBy: videoDuration), preferredTimescale: 600)
+            let frame = try? videoFrames.copyCGImage(at: time, actualTime: nil)
+            return Update(image: frame.map(DesktopBackdrop.blur), delay: .milliseconds(200))
+        }
+        guard let source else { return Update(image: nil, delay: .seconds(4)) }
+
+        let selected: Int
+        let delay: Duration
+        if !frameDelays.isEmpty {
+            let loop = frameDelays.reduce(0, +)
+            var remaining = elapsed.truncatingRemainder(dividingBy: loop)
+            var frame = 0
+            while frame < frameDelays.count - 1 && remaining >= frameDelays[frame] {
+                remaining -= frameDelays[frame]
+                frame += 1
+            }
+            selected = frame
+            delay = .seconds(max(0.16, frameDelays[frame] - remaining))
+        } else if !hourlyFrames.isEmpty {
+            let calendar = Calendar.current
+            let time = calendar.dateComponents([.hour, .minute], from: now)
+            let fraction = Double((time.hour ?? 0) * 60 + (time.minute ?? 0)) / 1440
+            selected = hourlyFrames.last { $0.time <= fraction }?.index ?? hourlyFrames.last?.index ?? primary
+            delay = .seconds(4)
+        } else if !solarFrames.isEmpty, let sun = WallpaperSunPosition.position(at: now) {
+            selected = solarFrames.min { $0.position.distanceSquared(to: sun) < $1.position.distanceSquared(to: sun) }?.index
+                ?? primary
+            delay = .seconds(4)
+        } else {
+            selected = (dark ? appearanceFrames.dark : appearanceFrames.light) ?? primary
+            delay = .seconds(4)
+        }
+        let index = (0..<CGImageSourceGetCount(source)).contains(selected) ? selected : primary
+        guard lastIndex != index else { return Update(image: nil, delay: delay) }
+        lastIndex = index
+        return Update(image: DesktopBackdrop.blurredImage(from: source, index: index), delay: delay)
+    }
+
+    private static func delays(in source: CGImageSource) -> [Double] {
+        let count = CGImageSourceGetCount(source)
+        guard count > 1 else { return [] }
+        let keys: [(CFString, CFString, CFString)] = [
+            (kCGImagePropertyGIFDictionary, kCGImagePropertyGIFUnclampedDelayTime, kCGImagePropertyGIFDelayTime),
+            (kCGImagePropertyPNGDictionary, kCGImagePropertyAPNGUnclampedDelayTime, kCGImagePropertyAPNGDelayTime),
+            (kCGImagePropertyHEICSDictionary, kCGImagePropertyHEICSUnclampedDelayTime, kCGImagePropertyHEICSDelayTime)
+        ]
+        var delays: [Double] = []
+        for index in 0..<count {
+            guard let props = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] else { return [] }
+            var delay: Double?
+            for (container, unclamped, clamped) in keys {
+                guard let values = props[container] as? [CFString: NSNumber] else { continue }
+                if let duration = (values[unclamped] ?? values[clamped])?.doubleValue, duration.isFinite, duration > 0 {
+                    delay = max(0.16, duration)
+                    break
+                }
+            }
+            guard let delay else { return [] }
+            delays.append(delay)
+        }
+        return delays
+    }
+
+    private static func desktopTags(in source: CGImageSource) -> [String: [String: Any]] {
+        guard CGImageSourceGetCount(source) > 1,
+              let metadata = CGImageSourceCopyMetadataAtIndex(source, 0, nil),
+              let tags = CGImageMetadataCopyTags(metadata) as? [CGImageMetadataTag] else { return [:] }
+        var result: [String: [String: Any]] = [:]
+        for tag in tags {
+            let key = CGImageMetadataTagCopyName(tag) as String? ?? ""
+            guard ["h24", "apr", "solar"].contains(key),
+                  let encoded = CGImageMetadataTagCopyValue(tag) as? String,
+                  let data = Data(base64Encoded: encoded, options: .ignoreUnknownCharacters),
+                  let values = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any]
+            else { continue }
+            result[key] = values
+        }
+        return result
     }
 }

@@ -5,6 +5,7 @@ import SwiftUI
 @MainActor
 final class DeckWindowController {
     let store = DeckStore()
+    private lazy var pointer = DeckPointerController(store: store)
     private let window = DeckWindow(
         contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true
     )
@@ -84,26 +85,41 @@ final class DeckWindowController {
             x: available.midX - size.width / 2, y: available.midY - size.height / 2,
             width: size.width, height: size.height
         )
-        window.setFrame(store.options.display == .fullScreen ? screen.frame : centered, display: window.isVisible)
+        let fullFrame = store.options.hideDock ? screen.frame : available
+        window.setFrame(store.options.display == .fullScreen ? fullFrame : centered, display: window.isVisible)
         updateWallpaper(for: screen)
     }
 
     private func updateWallpaper(for screen: NSScreen) {
         let url = store.options.useDesktopWallpaper && !store.options.frostedBackground
             ? NSWorkspace.shared.desktopImageURL(for: screen) : nil
-        guard url != wallpaperURL else { return }
+        guard url != wallpaperURL || (url != nil && wallpaperTask == nil) else { return }
         wallpaperURL = url
         wallpaperTask?.cancel()
         guard let url else {
+            wallpaperTask = nil
             store.desktopWallpaper = nil
             return
         }
         wallpaperTask = Task { [weak self] in
-            let image = await Task.detached(priority: .userInitiated) {
-                autoreleasepool { DesktopBackdrop.blurredWallpaper(at: url) }
-            }.value
-            guard !Task.isCancelled else { return }
-            self?.store.desktopWallpaper = image
+            let playback = await Task.detached(priority: .userInitiated) { DesktopWallpaperPlayback(url: url) }.value
+            var nextWallpaperCheck = Date.now.addingTimeInterval(2)
+            while !Task.isCancelled {
+                guard let self, self.window.isVisible else { return }
+                let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+                let update = await playback.update(dark: dark)
+                guard !Task.isCancelled else { return }
+                if let image = update.image { self.store.desktopWallpaper = image }
+                if Date.now >= nextWallpaperCheck {
+                    let currentScreen = self.window.screen ?? screen
+                    if NSWorkspace.shared.desktopImageURL(for: currentScreen) != url {
+                        self.updateWallpaper(for: currentScreen)
+                        return
+                    }
+                    nextWallpaperCheck = Date.now.addingTimeInterval(2)
+                }
+                try? await Task.sleep(for: update.delay)
+            }
         }
     }
     func toggle() {
@@ -116,6 +132,9 @@ final class DeckWindowController {
 
     func dismiss(reactivatePrevious: Bool = true) {
         guard window.isVisible else { return }
+        pointer.cancel()
+        wallpaperTask?.cancel()
+        wallpaperTask = nil
         window.orderOut(nil)
         window.contentView = nil
         window.setContentSize(NSSize(width: 1, height: 1))
@@ -137,6 +156,10 @@ final class DeckWindowController {
 
         let events: [(NSEvent.EventTypeMask, (NSEvent) -> NSEvent?)] = [
             (.keyDown, { [weak self] in self?.handleKey($0) }),
+            ([.leftMouseDown, .leftMouseDragged, .leftMouseUp], { [weak self] in
+                guard let self else { return $0 }
+                return self.handlePointer($0)
+            }),
             ([.scrollWheel, .swipe], { [weak self] in
                 self?.handleScroll($0)
                 return $0
@@ -147,6 +170,24 @@ final class DeckWindowController {
                 monitors.append(monitor)
             }
         }
+    }
+
+    private func handlePointer(_ event: NSEvent) -> NSEvent? {
+        guard event.window === window || (pointer.isTracking && event.type != .leftMouseDown),
+              let content = window.contentView else { return event }
+        if event.type == .leftMouseDown && event.modifierFlags.contains(.control) { return event }
+        let inWindow = event.window === window ? event.locationInWindow : window.convertPoint(fromScreen: NSEvent.mouseLocation)
+        let local = content.convert(inWindow, from: nil)
+        let point = CGPoint(x: local.x - content.bounds.minX,
+                            y: content.isFlipped ? local.y - content.bounds.minY : content.bounds.maxY - local.y)
+        let handled: Bool
+        switch event.type {
+        case .leftMouseDown: handled = pointer.press(at: point)
+        case .leftMouseDragged: handled = pointer.move(to: point, time: event.timestamp)
+        case .leftMouseUp: handled = pointer.release(at: point, time: event.timestamp)
+        default: handled = false
+        }
+        return handled ? nil : event
     }
 
     private func handleKey(_ event: NSEvent) -> NSEvent? {
@@ -164,6 +205,7 @@ final class DeckWindowController {
 
         switch Int(event.keyCode) {
         case kVK_Escape:
+            if pointer.cancel() { return nil }
             store.escape()
             return nil
         case kVK_PageDown:

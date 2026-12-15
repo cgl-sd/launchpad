@@ -92,7 +92,7 @@ enum AppIcons {
                    kCGImageSourceCreateThumbnailFromImageAlways: true,
                    kCGImageSourceShouldCacheImmediately: true,
                    kCGImageSourceThumbnailMaxPixelSize: pixels
-               ] as CFDictionary), hasVisiblePixels(image) {
+               ] as CFDictionary), let image = normalized(image) {
                 cache.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
                 return image
             }
@@ -106,19 +106,50 @@ enum AppIcons {
             }
             context.interpolationQuality = .high
             context.draw(original, in: CGRect(x: 0, y: 0, width: pixels, height: pixels))
-            guard let bitmap = context.makeImage() else { return nil }
+            guard let raw = context.makeImage(), let bitmap = normalized(raw) else { return nil }
             cache.setObject(bitmap, forKey: key, cost: bitmap.bytesPerRow * bitmap.height)
             return bitmap
         }
     }
 
-    private static func hasVisiblePixels(_ image: CGImage) -> Bool {
-        guard let sample = CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 32,
+    static func normalized(_ image: CGImage) -> CGImage? {
+        let side = 32
+        guard let sample = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
                                      space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-              let data = sample.data else { return true }
-        sample.draw(image, in: CGRect(x: 0, y: 0, width: 8, height: 8))
+              let data = sample.data else { return image }
+        sample.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
         let rgba = data.assumingMemoryBound(to: UInt8.self)
-        return stride(from: 3, to: 256, by: 4).contains { rgba[$0] > 24 }
+        func alpha(_ x: Int, _ y: Int) -> UInt8 { rgba[(y * side + x) * 4 + 3] }
+        var minX = side, minY = side, maxX = -1, maxY = -1
+        for y in 0..<side {
+            for x in 0..<side where alpha(x, y) > 50 {
+                minX = min(minX, x)
+                minY = min(minY, y)
+                maxX = max(maxX, x)
+                maxY = max(maxY, y)
+            }
+        }
+        guard maxX >= minX, maxY >= minY else { return nil }
+        let corner = side - 1
+        let hasOpaqueCorners = [alpha(0, 0), alpha(corner, 0), alpha(0, corner), alpha(corner, corner)]
+            .allSatisfy { $0 > 200 }
+        if hasOpaqueCorners && abs(image.width - image.height) <= 2 {
+            let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height)
+            guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
+                                          bytesPerRow: 0, space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            else { return image }
+            let radius = bounds.width * 0.23
+            context.addPath(CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            context.clip()
+            context.draw(image, in: bounds)
+            return context.makeImage() ?? image
+        }
+        let x = image.width * min(minX, corner - maxX) / side
+        let y = image.height * min(minY, corner - maxY) / side
+        let inset = min(x, y)
+        guard inset > 1 else { return image }
+        let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height).insetBy(dx: CGFloat(inset), dy: CGFloat(inset))
+        return image.cropping(to: bounds) ?? image
     }
 
     private static func representation(in source: CGImageSource, pixels: Int) -> Int {
