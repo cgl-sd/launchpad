@@ -1,0 +1,402 @@
+import AppKit
+import Observation
+
+@MainActor @Observable
+final class DeckStore {
+    enum DropPosition {
+        case before, inside, after
+    }
+
+    private static let storageKey = "AppDeck.arrangement.v1"
+
+    private(set) var apps: [InstalledApp] = []
+    private(set) var arrangement: Arrangement
+    private(set) var hiddenIDs: Set<String>
+    private(set) var usage: [String: AppUsage]
+    var options: DeckOptions {
+        didSet {
+            if let data = try? JSONEncoder().encode(options) {
+                defaults.set(data, forKey: "AppDeck.options.v1")
+            }
+        }
+    }
+    private(set) var isLoading = true
+    var query = "" {
+        didSet {
+            guard query != oldValue else { return }
+            selectedIndex = nil
+            searchPage = 0
+        }
+    }
+    var page = 0
+    var searchPage = 0
+    var selectedIndex: Int?
+    var openFolderID: String? {
+        didSet {
+            guard openFolderID != oldValue else { return }
+            selectedIndex = nil
+            folderPage = 0
+        }
+    }
+    var folderPage = 0
+    var isRenamingFolder = false
+    var swipeOffset: CGFloat = 0
+    var columns = 7
+    var capacity = 28
+    var showCount = 0
+    var launchError: String?
+    var shortcutLabel: String?
+    var dismiss: (() -> Void)?
+    var showSettings: (() -> Void)?
+
+    @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private var refreshTask: Task<Void, Never>?
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        let decoder = JSONDecoder()
+        let savedLayout = defaults.data(forKey: Self.storageKey)
+            .flatMap { try? decoder.decode(Arrangement.self, from: $0) }
+        arrangement = savedLayout.flatMap { $0.isValid ? $0 : nil } ?? Arrangement()
+        options = defaults.data(forKey: "AppDeck.options.v1")
+            .flatMap { try? decoder.decode(DeckOptions.self, from: $0) } ?? DeckOptions()
+        hiddenIDs = Set(defaults.stringArray(forKey: "AppDeck.hidden.v1") ?? [])
+        usage = defaults.data(forKey: "AppDeck.usage.v1")
+            .flatMap { try? decoder.decode([String: AppUsage].self, from: $0) } ?? [:]
+    }
+
+    var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
+    var isSearching: Bool { !trimmedQuery.isEmpty }
+    var openFolder: AppFolder? { arrangement.folders.first { $0.id == openFolderID } }
+    var isPaged: Bool { options.browsing == .pages }
+    var canArrange: Bool { !isSearching && (openFolderID != nil || options.sort == .manual) }
+    var hiddenApps: [InstalledApp] { apps.filter { hiddenIDs.contains($0.id) } }
+
+    var items: [DeckItem] {
+        if isSearching {
+            let query = trimmedQuery
+            return apps.filter { options.showHiddenInSearch || !hiddenIDs.contains($0.id) }
+                .compactMap { app in app.score(for: query).map { (app, $0) } }
+                .sorted { lhs, rhs in
+                    if lhs.1 != rhs.1 { return lhs.1 > rhs.1 }
+                    let comparison = lhs.0.name.localizedStandardCompare(rhs.0.name)
+                    return comparison == .orderedSame ? lhs.0.id < rhs.0.id : comparison == .orderedAscending
+                }
+                .map { .app($0.0) }
+        }
+
+        let visible = apps.filter { !hiddenIDs.contains($0.id) }
+        let appByID = Dictionary(uniqueKeysWithValues: visible.map { ($0.id, $0) })
+        if let openFolder {
+            return openFolder.appIDs.compactMap { appByID[$0].map(DeckItem.app) }
+        }
+
+        let foldersByID = Dictionary(uniqueKeysWithValues: arrangement.folders.map { ($0.id, $0) })
+        let grouped = Set(arrangement.folders.flatMap(\.appIDs))
+        if options.sort != .manual {
+            let folders = arrangement.folders.map { folder in
+                DeckItem.folder(folder, folder.appIDs.compactMap { appByID[$0] })
+            }
+            return folders + visible.filter { !grouped.contains($0.id) }.sorted(by: sortedBefore).map(DeckItem.app)
+        }
+        let explicit = arrangement.order.compactMap { id -> DeckItem? in
+            if let folder = foldersByID[id] {
+                return .folder(folder, folder.appIDs.compactMap { appByID[$0] })
+            }
+            guard let app = appByID[id], !grouped.contains(id) else { return nil }
+            return .app(app)
+        }
+        let placed = Set(arrangement.order)
+        return explicit + visible.filter { !placed.contains($0.id) && !grouped.contains($0.id) }.map(DeckItem.app)
+    }
+
+    var pageCount: Int { isPaged ? max(1, (items.count + capacity - 1) / capacity) : 1 }
+
+    var currentPage: Int {
+        let requested = isSearching ? searchPage : (openFolderID == nil ? page : folderPage)
+        return min(max(requested, 0), pageCount - 1)
+    }
+
+    var visibleItems: ArraySlice<DeckItem> {
+        pageItems(items, page: currentPage)
+    }
+
+    func pageItems(_ items: [DeckItem], page: Int) -> ArraySlice<DeckItem> {
+        let start = min(max(page, 0) * capacity, items.count)
+        return items[start..<min(start + capacity, items.count)]
+    }
+
+    func refresh(force: Bool = false) {
+        guard refreshTask == nil || force else { return }
+        refreshTask?.cancel()
+        let sources = options.extraSources
+        refreshTask = Task { [weak self] in
+            let result = await Task.detached(priority: .userInitiated) { AppCatalog.scan(extraFolders: sources) }.value
+            guard !Task.isCancelled else { return }
+            self?.apps = result
+            self?.isLoading = false
+            self?.refreshTask = nil
+        }
+    }
+
+    func prepareToShow() {
+        query = ""
+        openFolderID = nil
+        selectedIndex = nil
+        launchError = nil
+        swipeOffset = 0
+        if !options.rememberPage { page = 0 }
+        showCount += 1
+        refresh()
+    }
+
+    func setPage(_ newValue: Int) {
+        let value = min(max(newValue, 0), pageCount - 1)
+        guard value != currentPage else { return }
+        if isSearching {
+            searchPage = value
+        } else if openFolderID != nil {
+            folderPage = value
+        } else {
+            page = value
+        }
+        selectedIndex = nil
+    }
+
+    func moveSelection(_ offset: Int) {
+        let count = items.count
+        guard count > 0 else { return }
+        let first = isPaged ? currentPage * capacity : 0
+        let last = isPaged ? min(first + capacity - 1, count - 1) : count - 1
+        let selection = selectedIndex.map { min(max($0 + offset, 0), count - 1) }
+            ?? (offset < 0 ? last : first)
+        if isPaged { setPage(selection / capacity) }
+        selectedIndex = selection
+    }
+
+    func activateSelection() {
+        let items = items
+        guard let index = selectedIndex ?? (isSearching ? 0 : nil),
+              items.indices.contains(index) else { return }
+        activate(items[index])
+    }
+
+    func activate(_ item: DeckItem) {
+        switch item {
+        case .folder(let folder, _):
+            openFolderID = folder.id
+        case .app(let app):
+            dismiss?()
+            let configuration = NSWorkspace.OpenConfiguration()
+            NSWorkspace.shared.openApplication(at: app.url, configuration: configuration) { [weak self] _, error in
+                Task { @MainActor in
+                    guard error != nil else {
+                        self?.recordLaunch(app.id)
+                        return
+                    }
+                    NotificationCenter.default.post(name: .reopenForLaunchError, object: nil)
+                    self?.launchError = String(localized: "Could not open \(app.name).")
+                    self?.refresh()
+                }
+            }
+        }
+    }
+
+    func escape() {
+        if !query.isEmpty {
+            query = ""
+        } else if openFolderID != nil {
+            openFolderID = nil
+        } else {
+            dismiss?()
+        }
+    }
+
+    func setHidden(_ hidden: Bool, appID: String) {
+        if hidden { hiddenIDs.insert(appID) } else { hiddenIDs.remove(appID) }
+        defaults.set(Array(hiddenIDs).sorted(), forKey: "AppDeck.hidden.v1")
+        selectedIndex = nil
+    }
+
+    func addSource(_ url: URL) {
+        let source = url.standardizedFileURL
+        guard !options.extraSources.contains(source) else { return }
+        options.extraSources.append(source)
+        refresh(force: true)
+    }
+
+    func removeSource(_ url: URL) {
+        options.extraSources.removeAll { $0 == url }
+        refresh(force: true)
+    }
+
+    func resetLayout() {
+        arrangement = Arrangement()
+        openFolderID = nil
+        page = 0
+        options.sort = .manual
+        persist()
+    }
+
+    func exportLayout(to url: URL) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
+        try encoder.encode(LayoutBackup(version: 1, arrangement: arrangement, hiddenIDs: hiddenIDs))
+            .write(to: url, options: .atomic)
+    }
+
+    func importLayout(from url: URL) throws {
+        let backup = try JSONDecoder().decode(LayoutBackup.self, from: Data(contentsOf: url))
+        guard backup.version == 1, backup.arrangement.isValid else { throw CocoaError(.fileReadCorruptFile) }
+        arrangement = backup.arrangement
+        hiddenIDs = backup.hiddenIDs
+        defaults.set(Array(hiddenIDs).sorted(), forKey: "AppDeck.hidden.v1")
+        openFolderID = nil
+        page = 0
+        options.sort = .manual
+        persist()
+    }
+
+    func createFolder(containing appID: String, nextTo targetID: String? = nil) {
+        materializeOrder()
+        let id = "folder:" + UUID().uuidString
+        let items = targetID.map { [$0, appID] } ?? [appID]
+        let anchor = targetID ?? appID
+        let index = arrangement.order.firstIndex(of: anchor) ?? arrangement.order.endIndex
+        arrangement.order.insert(id, at: index)
+        items.forEach { removeFromLayout($0) }
+        arrangement.folders.append(AppFolder(id: id, name: String(localized: "New Folder"), appIDs: items))
+        persist()
+        query = ""
+        openFolderID = id
+    }
+
+    func renameFolder(_ id: String, to name: String) {
+        let cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !cleaned.isEmpty, let index = arrangement.folders.firstIndex(where: { $0.id == id }) else { return }
+        arrangement.folders[index].name = cleaned
+        persist()
+    }
+
+    func dissolveFolder(_ id: String) {
+        guard let folder = arrangement.folders.first(where: { $0.id == id }),
+              let index = arrangement.order.firstIndex(of: id) else { return }
+        arrangement.folders.removeAll { $0.id == id }
+        arrangement.order.replaceSubrange(index...index, with: folder.appIDs)
+        if openFolderID == id { openFolderID = nil }
+        persist()
+    }
+
+    func moveToFolder(_ appID: String, folderID: String) {
+        guard let index = arrangement.folders.firstIndex(where: { $0.id == folderID }),
+              !arrangement.folders[index].appIDs.contains(appID) else { return }
+        removeFromLayout(appID)
+        arrangement.folders[index].appIDs.append(appID)
+        persist()
+    }
+
+    func moveOutOfFolder(_ appID: String) {
+        guard let folder = arrangement.folders.first(where: { $0.appIDs.contains(appID) }) else { return }
+        materializeOrder()
+        removeFromLayout(appID)
+        let index = arrangement.order.firstIndex(of: folder.id) ?? arrangement.order.endIndex
+        arrangement.order.insert(appID, at: min(index + 1, arrangement.order.count))
+        persist()
+    }
+
+    @discardableResult
+    func drop(_ source: String, on target: DeckItem, position: DropPosition) -> Bool {
+        guard source != target.id, canArrange else { return false }
+        let sourceIsApp = apps.contains { $0.id == source }
+        guard sourceIsApp || arrangement.folders.contains(where: { $0.id == source }) else { return false }
+        if let folder = openFolder {
+            guard sourceIsApp, folder.appIDs.contains(target.id) else { return false }
+            guard let index = arrangement.folders.firstIndex(where: { $0.id == folder.id }) else { return false }
+            removeFromLayout(source)
+            guard let targetIndex = arrangement.folders[index].appIDs.firstIndex(of: target.id) else { return false }
+            arrangement.folders[index].appIDs.insert(source, at: targetIndex + (position == .after ? 1 : 0))
+        } else {
+            if sourceIsApp && position == .inside {
+                switch target {
+                case .app(let app): createFolder(containing: source, nextTo: app.id)
+                case .folder(let folder, _): moveToFolder(source, folderID: folder.id)
+                }
+                return true
+            }
+            materializeOrder()
+            removeFromLayout(source)
+            guard let index = arrangement.order.firstIndex(of: target.id) else { return false }
+            arrangement.order.insert(source, at: index + (position == .after ? 1 : 0))
+        }
+        persist()
+        return true
+    }
+
+    func moveToPage(_ source: String, page targetPage: Int) {
+        guard openFolderID == nil, !isSearching, targetPage != currentPage,
+              items.contains(where: { $0.id == source }) else { return }
+        materializeOrder()
+        let remaining = items.filter { $0.id != source }
+        let destination = targetPage * capacity
+        removeFromLayout(source)
+        let index = remaining.indices.contains(destination)
+            ? (arrangement.order.firstIndex(of: remaining[destination].id) ?? arrangement.order.endIndex)
+            : arrangement.order.endIndex
+        arrangement.order.insert(source, at: index)
+        persist()
+        setPage(targetPage)
+    }
+
+    private func materializeOrder() {
+        let placed = Set(arrangement.order + arrangement.folders.flatMap(\.appIDs))
+        arrangement.order += apps.map(\.id).filter { !placed.contains($0) }
+    }
+
+    private func recordLaunch(_ id: String) {
+        var record = usage[id] ?? AppUsage()
+        record.launches += 1
+        record.lastOpened = Date()
+        usage[id] = record
+        if let data = try? JSONEncoder().encode(usage) {
+            defaults.set(data, forKey: "AppDeck.usage.v1")
+        }
+    }
+
+    private func sortedBefore(_ lhs: InstalledApp, _ rhs: InstalledApp) -> Bool {
+        switch options.sort {
+        case .added:
+            if lhs.added != rhs.added { return options.reverseSort ? lhs.added < rhs.added : lhs.added > rhs.added }
+        case .recent:
+            let left = usage[lhs.id]?.lastOpened ?? .distantPast
+            let right = usage[rhs.id]?.lastOpened ?? .distantPast
+            if left != right { return options.reverseSort ? left < right : left > right }
+        case .frequent:
+            let left = usage[lhs.id]?.launches ?? 0
+            let right = usage[rhs.id]?.launches ?? 0
+            if left != right { return options.reverseSort ? left < right : left > right }
+        case .manual, .name:
+            break
+        }
+        let comparison = lhs.name.localizedStandardCompare(rhs.name)
+        if comparison == .orderedSame { return lhs.id < rhs.id }
+        return options.reverseSort && options.sort == .name ? comparison == .orderedDescending : comparison == .orderedAscending
+    }
+
+    private func removeFromLayout(_ id: String) {
+        arrangement.order.removeAll { $0 == id }
+        for index in arrangement.folders.indices {
+            arrangement.folders[index].appIDs.removeAll { $0 == id }
+        }
+    }
+
+    private func persist() {
+        selectedIndex = nil
+        if let data = try? JSONEncoder().encode(arrangement) {
+            defaults.set(data, forKey: Self.storageKey)
+        }
+    }
+}
+
+extension Notification.Name {
+    static let reopenForLaunchError = Notification.Name("AppDeck.reopenForLaunchError")
+}

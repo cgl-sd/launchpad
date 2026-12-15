@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+mode="${1:-run}"
+case "$mode" in
+  run|--build-only|--verify|--debug|--logs) ;;
+  *) echo "usage: $0 [--build-only|--verify|--debug|--logs]" >&2; exit 2 ;;
+esac
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$root"
+
+app="$root/dist/AppDeck.app"
+build_cache="$root/.build"
+iconset="$build_cache/AppDeck.iconset"
+mkdir -p "$build_cache/ModuleCache" "$iconset"
+export CLANG_MODULE_CACHE_PATH="$build_cache/ModuleCache"
+export SWIFTPM_MODULECACHE_OVERRIDE="$CLANG_MODULE_CACHE_PATH"
+
+swift_command=(/usr/bin/swift)
+if ! /usr/bin/xcrun --find swift >/dev/null 2>&1; then
+    tools_dir=/Library/Developer/CommandLineTools
+    if [[ -x "$tools_dir/usr/bin/swift" ]]; then
+        export DEVELOPER_DIR="$tools_dir"
+        swift_command=("$tools_dir/usr/bin/swift")
+    fi
+fi
+
+"${swift_command[@]}" build --disable-sandbox
+binary_dir="$("${swift_command[@]}" build --disable-sandbox --show-bin-path)"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+install -m 755 "$binary_dir/AppDeck" "$app/Contents/MacOS/AppDeck"
+cp Resources/Info.plist "$app/Contents/Info.plist"
+cp -R Resources/zh-Hans.lproj "$app/Contents/Resources/"
+
+icon="$build_cache/AppDeck.icns"
+if [[ ! -f "$icon" || src/Tools/MakeIcon.swift -nt "$icon" ]]; then
+    "${swift_command[@]}" -module-cache-path "$CLANG_MODULE_CACHE_PATH" src/Tools/MakeIcon.swift "$build_cache/Icon.png"
+    for size in 16 32 128 256 512; do
+        /usr/bin/sips -z "$size" "$size" "$build_cache/Icon.png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
+        /usr/bin/sips -z "$((size * 2))" "$((size * 2))" "$build_cache/Icon.png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
+    done
+    /usr/bin/iconutil --convert icns --output "$icon" "$iconset"
+fi
+cp "$icon" "$app/Contents/Resources/AppDeck.icns"
+codesign --force --sign - "$app"
+
+if [[ "$mode" == --build-only ]]; then
+    printf '%s\n' "$app"
+    exit 0
+fi
+
+# Relaunch only the executable staged by this project.
+while IFS= read -r pid; do
+    [[ -n "$pid" ]] && kill "$pid" 2>/dev/null || true
+done < <(/bin/ps -ax -o pid=,comm= | awk -v path="$app/Contents/MacOS/AppDeck" '
+    { pid = $1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "") }
+    $0 == path { print pid }
+')
+
+if [[ "$mode" == --debug ]]; then
+    exec /usr/bin/lldb -- "$app/Contents/MacOS/AppDeck"
+fi
+
+/usr/bin/open -n "$app"
+case "$mode" in
+    --verify)
+        for attempt in {1..20}; do
+            if /bin/ps -ax -o comm= | /usr/bin/grep -Fxq "$app/Contents/MacOS/AppDeck"; then
+                printf 'Running %s\n' "$app"
+                exit 0
+            fi
+            sleep 0.25
+        done
+        echo "AppDeck did not appear in the process list." >&2
+        exit 1
+        ;;
+    --logs)
+        exec /usr/bin/log stream --info --style compact --predicate 'process == "AppDeck"'
+        ;;
+esac
