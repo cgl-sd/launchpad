@@ -21,7 +21,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
                 contentRect: NSRect(x: 0, y: 0, width: 580, height: 590),
                 styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: true
             )
-            window.title = String(localized: "AppDeck Settings")
+            window.title = String(localized: "Launchpad Settings")
             window.isReleasedWhenClosed = false
             window.delegate = self
             window.contentView = NSHostingView(rootView: SettingsView(

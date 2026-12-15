@@ -6,6 +6,7 @@ struct InstalledApp: Identifiable, Sendable {
     let url: URL
     let searchTerms: [String]
     let added: Date
+    let iconURL: URL?
 
     func score(for query: String) -> Int? {
         let words = query.split(whereSeparator: \.isWhitespace)

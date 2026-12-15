@@ -32,14 +32,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.hotkey = hotkey
         deck.store.shortcutLabel = hotkey.label
         deck.store.showSettings = { [weak self] in self?.showSettings() }
+        deck.store.hotCornerChanged = { [weak self] in self?.updateCornerTimer() }
 
         NotificationCenter.default.addObserver(
             self, selector: #selector(showLauncher),
             name: .reopenForLaunchError, object: nil
         )
-        cornerTimer = Timer.scheduledTimer(withTimeInterval: 0.16, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.checkHotCorner() }
-        }
+        updateCornerTimer()
         deck.show()
     }
 
@@ -53,7 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
-        deck.fitScreen()
+        deck.updateVisibleScreen()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -80,11 +79,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return false
     }
 
+    private func updateCornerTimer() {
+        cornerTimer?.invalidate()
+        cornerTimer = nil
+        arrivedAtCorner = nil
+        triggeredCorner = false
+        guard deck.store.options.corner != .off else { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: 0.16, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkHotCorner() }
+        }
+        timer.tolerance = 0.04
+        cornerTimer = timer
+    }
+
     private func checkHotCorner() {
         let corner = deck.store.options.corner
+        let pointer = NSEvent.mouseLocation
         guard corner != .off,
-              let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }),
-              corner.contains(NSEvent.mouseLocation, in: screen.frame) else {
+              let screen = NSScreen.screens.first(where: { $0.frame.contains(pointer) }),
+              corner.contains(pointer, in: screen.frame) else {
             arrivedAtCorner = nil
             triggeredCorner = false
             return
@@ -104,18 +117,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         let image = NSImage(
             systemSymbolName: "square.grid.3x3",
-            accessibilityDescription: "AppDeck"
+            accessibilityDescription: "Launchpad"
         )
         image?.isTemplate = true
         item.button?.image = image
-        item.button?.toolTip = "AppDeck"
+        item.button?.toolTip = "Launchpad"
         let menu = NSMenu()
-        let show = menu.addItem(withTitle: String(localized: "Show AppDeck"), action: #selector(showLauncher), keyEquivalent: "")
+        let show = menu.addItem(withTitle: String(localized: "Show Launchpad"), action: #selector(showLauncher), keyEquivalent: "")
         show.target = self
         let preferences = menu.addItem(withTitle: String(localized: "Settings…"), action: #selector(showSettings), keyEquivalent: "")
         preferences.target = self
         menu.addItem(.separator())
-        menu.addItem(withTitle: String(localized: "Quit AppDeck"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        menu.addItem(withTitle: String(localized: "Quit Launchpad"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         item.menu = menu
         statusItem = item
     }
@@ -123,11 +136,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func installAppMenu() {
         let menu = NSMenu()
         let appItem = NSMenuItem()
-        let appMenu = NSMenu(title: "AppDeck")
+        let appMenu = NSMenu(title: "Launchpad")
         let settings = appMenu.addItem(withTitle: String(localized: "Settings…"), action: #selector(showSettings), keyEquivalent: ",")
         settings.target = self
         appMenu.addItem(.separator())
-        appMenu.addItem(withTitle: String(localized: "Quit AppDeck"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+        appMenu.addItem(withTitle: String(localized: "Quit Launchpad"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         menu.addItem(appItem)
 

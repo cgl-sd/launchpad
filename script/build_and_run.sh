@@ -10,7 +10,8 @@ esac
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 
-app="$root/dist/AppDeck.app"
+app="$root/dist/Launchpad.app"
+executable="$app/Contents/MacOS/Launchpad"
 build_cache="$root/.build"
 iconset="$build_cache/AppDeck.iconset"
 mkdir -p "$build_cache/ModuleCache" "$iconset"
@@ -26,10 +27,11 @@ if ! /usr/bin/xcrun --find swift >/dev/null 2>&1; then
     fi
 fi
 
-"${swift_command[@]}" build --disable-sandbox
-binary_dir="$("${swift_command[@]}" build --disable-sandbox --show-bin-path)"
+"${swift_command[@]}" build --disable-sandbox -c release
+binary_dir="$("${swift_command[@]}" build --disable-sandbox -c release --show-bin-path)"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
-install -m 755 "$binary_dir/AppDeck" "$app/Contents/MacOS/AppDeck"
+install -m 755 "$binary_dir/AppDeck" "$executable"
+rm -f "$app/Contents/MacOS/AppDeck"
 cp Resources/Info.plist "$app/Contents/Info.plist"
 cp -R Resources/zh-Hans.lproj "$app/Contents/Resources/"
 
@@ -53,29 +55,29 @@ fi
 # Relaunch only the executable staged by this project.
 while IFS= read -r pid; do
     [[ -n "$pid" ]] && kill "$pid" 2>/dev/null || true
-done < <(/bin/ps -ax -o pid=,comm= | awk -v path="$app/Contents/MacOS/AppDeck" '
+done < <(/bin/ps -ax -o pid=,comm= | awk -v path="$executable" -v legacy="$root/dist/AppDeck.app/Contents/MacOS/AppDeck" '
     { pid = $1; sub(/^[[:space:]]*[0-9]+[[:space:]]+/, "") }
-    $0 == path { print pid }
+    $0 == path || $0 == legacy { print pid }
 ')
 
 if [[ "$mode" == --debug ]]; then
-    exec /usr/bin/lldb -- "$app/Contents/MacOS/AppDeck"
+    exec /usr/bin/lldb -- "$executable"
 fi
 
 /usr/bin/open -n "$app"
 case "$mode" in
     --verify)
         for attempt in {1..20}; do
-            if /bin/ps -ax -o comm= | /usr/bin/grep -Fxq "$app/Contents/MacOS/AppDeck"; then
+            if /bin/ps -ax -o comm= | /usr/bin/grep -Fxq "$executable"; then
                 printf 'Running %s\n' "$app"
                 exit 0
             fi
             sleep 0.25
         done
-        echo "AppDeck did not appear in the process list." >&2
+        echo "Launchpad did not appear in the process list." >&2
         exit 1
         ;;
     --logs)
-        exec /usr/bin/log stream --info --style compact --predicate 'process == "AppDeck"'
+        exec /usr/bin/log stream --info --style compact --predicate 'process == "Launchpad"'
         ;;
 esac

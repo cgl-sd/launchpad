@@ -1,4 +1,5 @@
 import AppKit
+import ImageIO
 
 enum AppCatalog {
     static func scan(extraFolders: [URL] = []) -> [InstalledApp] {
@@ -50,7 +51,8 @@ enum AppCatalog {
                 apps[id] = InstalledApp(
                     id: id, name: name, url: url,
                     searchTerms: [filename, latin, compactLatin, initials, bundleID ?? ""],
-                    added: dates?.addedToDirectoryDate ?? dates?.creationDate ?? .distantPast
+                    added: dates?.addedToDirectoryDate ?? dates?.creationDate ?? .distantPast,
+                    iconURL: bundleIcon(in: bundle)
                 )
             }
         }
@@ -59,17 +61,83 @@ enum AppCatalog {
             return comparison == .orderedSame ? $0.id < $1.id : comparison == .orderedAscending
         }
     }
+
+    private static func bundleIcon(in bundle: Bundle) -> URL? {
+        guard let name = bundle.infoDictionary?["CFBundleIconFile"] as? String,
+              !name.isEmpty else { return nil }
+        return bundle.url(forResource: (name as NSString).deletingPathExtension,
+                          withExtension: (name as NSString).pathExtension.isEmpty ? "icns" : (name as NSString).pathExtension)
+    }
 }
 
 @MainActor
 enum AppIcons {
-    private static let cache = NSCache<NSURL, NSImage>()
+    private static let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
+    private static let cache: NSCache<NSString, CGImage> = {
+        let cache = NSCache<NSString, CGImage>()
+        cache.totalCostLimit = 4 * 1024 * 1024
+        cache.countLimit = 120
+        return cache
+    }()
 
-    static func image(for app: InstalledApp) -> NSImage {
-        let key = app.url as NSURL
+    static func image(for app: InstalledApp, miniature: Bool) -> CGImage? {
+        let pixels = miniature ? 48 : 160
+        let key = "\(pixels):\(app.url.path)" as NSString
         if let image = cache.object(forKey: key) { return image }
-        let image = NSWorkspace.shared.icon(forFile: app.url.path)
-        cache.setObject(image, forKey: key)
-        return image
+
+        return autoreleasepool {
+            if let url = app.iconURL,
+               let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
+               let image = CGImageSourceCreateThumbnailAtIndex(source, representation(in: source, pixels: pixels), [
+                   kCGImageSourceCreateThumbnailFromImageAlways: true,
+                   kCGImageSourceShouldCacheImmediately: true,
+                   kCGImageSourceThumbnailMaxPixelSize: pixels
+               ] as CFDictionary), hasVisiblePixels(image) {
+                cache.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
+                return image
+            }
+            let source = NSWorkspace.shared.icon(forFile: app.url.path)
+            var bounds = CGRect(x: 0, y: 0, width: pixels, height: pixels)
+            guard let original = source.cgImage(forProposedRect: &bounds, context: nil, hints: nil),
+                  let context = CGContext(data: nil, width: pixels, height: pixels,
+                                          bitsPerComponent: 8, bytesPerRow: pixels * 4,
+                                          space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+                return nil
+            }
+            context.interpolationQuality = .high
+            context.draw(original, in: CGRect(x: 0, y: 0, width: pixels, height: pixels))
+            guard let bitmap = context.makeImage() else { return nil }
+            cache.setObject(bitmap, forKey: key, cost: bitmap.bytesPerRow * bitmap.height)
+            return bitmap
+        }
+    }
+
+    private static func hasVisiblePixels(_ image: CGImage) -> Bool {
+        guard let sample = CGContext(data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 32,
+                                     space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
+              let data = sample.data else { return true }
+        sample.draw(image, in: CGRect(x: 0, y: 0, width: 8, height: 8))
+        let rgba = data.assumingMemoryBound(to: UInt8.self)
+        return stride(from: 3, to: 256, by: 4).contains { rgba[$0] > 24 }
+    }
+
+    private static func representation(in source: CGImageSource, pixels: Int) -> Int {
+        var index = 0
+        var smallestAdequate = Int.max
+        var largestInadequate = 0
+        for candidate in 0..<CGImageSourceGetCount(source) {
+            guard let properties = CGImageSourceCopyPropertiesAtIndex(source, candidate, nil) as? [CFString: Any],
+                  let width = properties[kCGImagePropertyPixelWidth] as? Int else { continue }
+            if width >= pixels {
+                if width < smallestAdequate {
+                    smallestAdequate = width
+                    index = candidate
+                }
+            } else if smallestAdequate == Int.max && width > largestInadequate {
+                largestInadequate = width
+                index = candidate
+            }
+        }
+        return index
     }
 }

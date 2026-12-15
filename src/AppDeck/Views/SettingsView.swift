@@ -12,13 +12,15 @@ final class ShortcutRecording {
 
 struct SettingsView: View {
     private enum SectionID: String, CaseIterable, Identifiable {
-        case experience, apps, layout
+        case experience, layout, apps, advanced, about
         var id: Self { self }
         var title: LocalizedStringKey {
             switch self {
-            case .experience: "Experience"
+            case .experience: "General"
             case .apps: "Apps"
-            case .layout: "Layout"
+            case .layout: "Appearance"
+            case .advanced: "Advanced"
+            case .about: "About"
             }
         }
         var icon: String {
@@ -26,6 +28,8 @@ struct SettingsView: View {
             case .experience: "slider.horizontal.3"
             case .apps: "square.grid.2x2"
             case .layout: "tray.full"
+            case .advanced: "switch.2"
+            case .about: "info.circle"
             }
         }
     }
@@ -69,6 +73,8 @@ struct SettingsView: View {
                     case .experience: experience
                     case .apps: apps
                     case .layout: layout
+                    case .advanced: advanced
+                    case .about: about
                     }
                 }
                 .formStyle(.grouped)
@@ -77,7 +83,7 @@ struct SettingsView: View {
         }
         .frame(minWidth: 580, minHeight: 590)
         .onAppear { readLoginStatus() }
-        .alert("AppDeck Settings", isPresented: Binding(
+        .alert("Launchpad Settings", isPresented: Binding(
             get: { message != nil }, set: { if !$0 { message = nil } }
         )) {
             Button("OK", role: .cancel) {}
@@ -113,16 +119,6 @@ struct SettingsView: View {
                 Picker("Hot corner", selection: $store.options.corner) {
                     ForEach(HotCorner.allCases) { corner in Text(corner.title).tag(corner) }
                 }
-            }
-            Section("Window") {
-                Picker("Display mode", selection: $store.options.display) {
-                    ForEach(DisplayMode.allCases) { mode in Text(mode.title).tag(mode) }
-                }
-                Picker("Display", selection: $store.options.displayScreen) {
-                    ForEach(DeckScreen.allCases) { screen in Text(screen.title).tag(screen) }
-                }
-                Toggle("Close when clicking blank space", isOn: $store.options.clickOutsideToClose)
-                Toggle("Remember last page", isOn: $store.options.rememberPage)
             }
         }
     }
@@ -161,12 +157,26 @@ struct SettingsView: View {
 
     private var layout: some View {
         Group {
+            Section("Window") {
+                Picker("Display mode", selection: $store.options.display) {
+                    ForEach(DisplayMode.allCases) { mode in Text(mode.title).tag(mode) }
+                }
+                Toggle("Hide Dock in full screen", isOn: $store.options.hideDock)
+            }
             Section("Grid") {
                 Picker("Browsing style", selection: $store.options.browsing) {
                     ForEach(BrowsingMode.allCases) { mode in Text(mode.title).tag(mode) }
                 }
                 Picker("Grid density", selection: $store.options.density) {
                     ForEach(DeckDensity.allCases) { density in Text(density.title).tag(density) }
+                }
+                Picker("Columns", selection: $store.options.columnOverride) {
+                    Text("Automatic").tag(0)
+                    ForEach(4...9, id: \.self) { Text($0.formatted()).tag($0) }
+                }
+                Picker("Rows", selection: $store.options.rowOverride) {
+                    Text("Automatic").tag(0)
+                    ForEach(2...5, id: \.self) { Text($0.formatted()).tag($0) }
                 }
                 Slider(value: $store.options.iconScaleValue, in: 0.72...1.26, step: 0.02) {
                     Text("Icon size")
@@ -178,12 +188,33 @@ struct SettingsView: View {
                     Toggle("Reverse order", isOn: $store.options.reverseSort)
                 }
                 Toggle("Show app names", isOn: $store.options.showNames)
+            }
+            Section("Background") {
                 Toggle("Frosted backdrop", isOn: $store.options.frostedBackground)
+                if !store.options.frostedBackground {
+                    Toggle("Use desktop wallpaper", isOn: $store.options.useDesktopWallpaper)
+                }
                 if store.options.frostedBackground {
                     Slider(value: $store.options.backgroundOpacity, in: 0.30...0.95) {
                         Text("Tint opacity")
                     }
+                } else if store.options.useDesktopWallpaper {
+                    Slider(value: $store.options.wallpaperDimming, in: 0.05...0.7) {
+                        Text("Wallpaper dimming")
+                    }
                 }
+            }
+        }
+    }
+
+    private var advanced: some View {
+        Group {
+            Section("Window behavior") {
+                Picker("Display", selection: $store.options.displayScreen) {
+                    ForEach(DeckScreen.allCases) { screen in Text(screen.title).tag(screen) }
+                }
+                Toggle("Close when clicking blank space", isOn: $store.options.clickOutsideToClose)
+                Toggle("Remember last page", isOn: $store.options.rememberPage)
             }
             Section("Layout backup") {
                 HStack {
@@ -194,6 +225,22 @@ struct SettingsView: View {
                 }
             }
         }
+    }
+
+    private var about: some View {
+        VStack(spacing: 14) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 86, height: 86)
+                .accessibilityHidden(true)
+            Text("Launchpad").font(.title.bold())
+            if let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String {
+                Text("Version \(version)").foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(22)
     }
 
     private func selectSource() {
@@ -209,7 +256,7 @@ struct SettingsView: View {
     private func transferLayout(importing: Bool) {
         let panel: NSSavePanel = importing ? NSOpenPanel() : NSSavePanel()
         panel.allowedContentTypes = [.json]
-        if !importing { panel.nameFieldStringValue = "AppDeck-Layout.json" }
+        if !importing { panel.nameFieldStringValue = "Launchpad-Layout.json" }
         guard let window = NSApp.keyWindow else { return }
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
@@ -231,7 +278,7 @@ struct SettingsView: View {
             if enabled {
                 try SMAppService.mainApp.register()
                 if SMAppService.mainApp.status == .requiresApproval {
-                    message = String(localized: "Allow AppDeck in System Settings under Login Items.")
+                    message = String(localized: "Allow Launchpad in System Settings under Login Items.")
                 }
             } else {
                 try SMAppService.mainApp.unregister()

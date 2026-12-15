@@ -15,9 +15,11 @@ final class DeckWindowController {
     private var wheelDidTurn = false
     private var lastWheelTime: TimeInterval = 0
     private var swipeVelocity: CGFloat = 0
+    private var wallpaperURL: URL?
+    private var wallpaperTask: Task<Void, Never>?
 
     init() {
-        window.title = "AppDeck"
+        window.title = "Launchpad"
         window.isReleasedWhenClosed = false
         window.isRestorable = false
         window.isOpaque = true
@@ -28,10 +30,11 @@ final class DeckWindowController {
         if #available(macOS 15, *) {
             window.collectionBehavior.insert(.canJoinAllApplications)
         }
-        let hosting = NSHostingView(rootView: DeckView(store: store))
-        hosting.sizingOptions = []
-        window.contentView = hosting
         store.dismiss = { [weak self] in self?.dismiss() }
+        store.displayOptionsChanged = { [weak self] in
+            guard let self, self.window.isVisible else { return }
+            self.applyDisplayConfiguration()
+        }
     }
 
     func show() {
@@ -39,18 +42,13 @@ final class DeckWindowController {
         let frontmost = NSWorkspace.shared.frontmostApplication
         previousApp = frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : frontmost
         store.prepareToShow()
-        window.isOpaque = !store.options.frostedBackground
-        window.backgroundColor = store.options.frostedBackground
-            ? .clear : NSColor(srgbRed: 0.08, green: 0.14, blue: 0.22, alpha: 1)
-        window.hasShadow = store.options.display == .window
-        window.isMovableByWindowBackground = store.options.display == .window
-        fitScreen()
+        let hosting = NSHostingView(rootView: DeckView(store: store))
+        hosting.sizingOptions = []
+        window.contentView = hosting
         installEventMonitors()
         NSApp.activate()
         previousPresentation = NSApp.presentationOptions
-        if store.options.display == .fullScreen {
-            NSApp.presentationOptions = [.autoHideDock, .autoHideMenuBar]
-        }
+        applyDisplayConfiguration()
         window.makeKeyAndOrderFront(nil)
         DispatchQueue.main.async { [weak self] in
             guard self?.window.isVisible == true else { return }
@@ -58,7 +56,25 @@ final class DeckWindowController {
         }
     }
 
-    func fitScreen() {
+    private func applyDisplayConfiguration() {
+        window.isOpaque = !store.options.frostedBackground
+        window.backgroundColor = store.options.frostedBackground
+            ? .clear : NSColor(srgbRed: 0.08, green: 0.14, blue: 0.22, alpha: 1)
+        window.hasShadow = store.options.display == .window
+        window.isMovableByWindowBackground = store.options.display == .window
+        if store.options.display == .fullScreen && store.options.hideDock {
+            NSApp.presentationOptions = [.autoHideDock, .autoHideMenuBar]
+        } else if let previousPresentation {
+            NSApp.presentationOptions = previousPresentation
+        }
+        fitScreen()
+    }
+
+    func updateVisibleScreen() {
+        if window.isVisible { fitScreen() }
+    }
+
+    private func fitScreen() {
         let pointed = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }
         guard let primary = NSScreen.screens.first else { return }
         let screen = store.options.displayScreen == .main ? primary : (pointed ?? primary)
@@ -69,8 +85,27 @@ final class DeckWindowController {
             width: size.width, height: size.height
         )
         window.setFrame(store.options.display == .fullScreen ? screen.frame : centered, display: window.isVisible)
+        updateWallpaper(for: screen)
     }
 
+    private func updateWallpaper(for screen: NSScreen) {
+        let url = store.options.useDesktopWallpaper && !store.options.frostedBackground
+            ? NSWorkspace.shared.desktopImageURL(for: screen) : nil
+        guard url != wallpaperURL else { return }
+        wallpaperURL = url
+        wallpaperTask?.cancel()
+        guard let url else {
+            store.desktopWallpaper = nil
+            return
+        }
+        wallpaperTask = Task { [weak self] in
+            let image = await Task.detached(priority: .userInitiated) {
+                autoreleasepool { DesktopBackdrop.blurredWallpaper(at: url) }
+            }.value
+            guard !Task.isCancelled else { return }
+            self?.store.desktopWallpaper = image
+        }
+    }
     func toggle() {
         if window.isVisible {
             dismiss()
@@ -82,6 +117,8 @@ final class DeckWindowController {
     func dismiss(reactivatePrevious: Bool = true) {
         guard window.isVisible else { return }
         window.orderOut(nil)
+        window.contentView = nil
+        window.setContentSize(NSSize(width: 1, height: 1))
         for monitor in monitors { NSEvent.removeMonitor(monitor) }
         monitors.removeAll()
         if let previousPresentation {
@@ -119,6 +156,7 @@ final class DeckWindowController {
 
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
         if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "f" {
+            store.openFolderID = nil
             NotificationCenter.default.post(name: .focusDeckSearch, object: nil)
             return nil
         }

@@ -4,37 +4,52 @@ import UniformTypeIdentifiers
 struct DeckTile: View {
     let item: DeckItem
     let height: CGFloat
+    let iconSize: CGFloat
+    let tileWidth: CGFloat
     let isSelected: Bool
     let accent: Color
     let store: DeckStore
-    @State private var hovered = false
-    @State private var dropTarget = false
+    @State private var hovering: DeckStore.DropPosition?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @ViewBuilder
     var body: some View {
+        if case .folder = item {
+            draggableTile.anchorPreference(key: DeckFolderAnchors.self, value: .bounds) { [item.id: $0] }
+        } else {
+            draggableTile
+        }
+    }
+
+    private var draggableTile: some View {
         Group {
             if !store.canArrange {
                 tile
             } else {
                 tile
-                    .onDrag { NSItemProvider(object: item.id as NSString) }
-                    .dropDestination(for: String.self) { ids, point in
-                        guard let id = ids.first else { return false }
-                        let width = tileWidth
-                        let position: DeckStore.DropPosition
-                        if point.x < width * 0.26 {
-                            position = .before
-                        } else if point.x > width * 0.74 {
-                            position = .after
-                        } else {
-                            position = .inside
-                        }
-                        return store.drop(id, on: item, position: position)
-                    } isTargeted: { dropTarget = $0 }
+                    .onDrag {
+                        dragProvider()
+                    } preview: {
+                        artwork.frame(width: iconSize, height: iconSize)
+                    }
+                    .onDrop(of: [.launchpadItem], delegate: DeckDropDelegate(
+                        target: item, width: tileWidth, store: store,
+                        reduceMotion: reduceMotion, hovering: $hovering
+                    ))
             }
         }
     }
 
-    @State private var tileWidth: CGFloat = 116
+    private func dragProvider() -> NSItemProvider {
+        let id = item.id
+        store.draggedItemID = id
+        let provider = NSItemProvider()
+        provider.registerDataRepresentation(forTypeIdentifier: UTType.launchpadItem.identifier, visibility: .ownProcess) { completion in
+            completion(Data(id.utf8), nil)
+            return nil
+        }
+        return provider
+    }
 
     private var tile: some View {
         Button {
@@ -44,6 +59,8 @@ struct DeckTile: View {
                 artwork
                     .frame(width: iconSize, height: iconSize)
                     .accessibilityHidden(true)
+                    .scaleEffect(reduceMotion ? 1 : ((hovering == .inside || merged) ? 1.11 : 1))
+                    .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.60), value: merged)
                 if store.options.showNames {
                     Text(item.name)
                         .font(.system(size: 12, weight: .medium))
@@ -52,68 +69,56 @@ struct DeckTile: View {
                         .padding(.horizontal, 6)
                 }
             }
+            .offset(x: reduceMotion ? 0 : nudgedDistance)
             .frame(maxWidth: .infinity)
             .frame(height: height - 5)
             .contentShape(Rectangle())
             .background(
-                (isSelected || dropTarget ? accent.opacity(0.12) : .white.opacity(hovered ? 0.07 : 0)),
+                (isSelected || hovering == .inside ? accent.opacity(0.12) : .clear),
                 in: RoundedRectangle(cornerRadius: 14)
             )
             .overlay {
-                if isSelected || dropTarget {
+                if isSelected || hovering == .inside {
                     RoundedRectangle(cornerRadius: 14).strokeBorder(accent.opacity(0.52))
+                }
+            }
+            .overlay(alignment: hovering == .before ? .leading : .trailing) {
+                if hovering == .before || hovering == .after {
+                    Capsule()
+                        .fill(accent.opacity(0.8))
+                        .frame(width: 2, height: min(iconSize, 42))
+                        .padding(.horizontal, 4)
+                        .transition(.opacity)
                 }
             }
         }
         .buttonStyle(.plain)
         .accessibilityLabel(item.name)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-        .onHover { hovered = $0 }
-        .background {
-            GeometryReader { proxy in
-                Color.clear.onChange(of: proxy.size.width, initial: true) { _, width in
-                    tileWidth = width
-                }
-            }
-        }
-        .help(item.name)
         .contextMenu { contextMenu }
+        .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.65), value: hovering)
     }
 
-    private var iconSize: CGFloat {
-        min(store.options.density.iconSize * store.options.iconScaleValue, height - 25)
+    private var merged: Bool {
+        if case .folder = item { return store.highlightedFolderID == item.id }
+        return false
+    }
+
+    private var nudgedDistance: CGFloat {
+        switch hovering {
+        case .before: 8
+        case .after: -8
+        case .inside, nil: 0
+        }
     }
 
     @ViewBuilder
     private var artwork: some View {
         switch item {
         case .app(let app):
-            Image(nsImage: AppIcons.image(for: app))
-                .resizable()
-                .aspectRatio(contentMode: .fit)
+            AppIconView(app: app)
         case .folder(_, let apps):
-            RoundedRectangle(cornerRadius: iconSize * 0.25)
-                .fill(accent.opacity(0.12))
-                .overlay {
-                    RoundedRectangle(cornerRadius: iconSize * 0.25)
-                        .strokeBorder(accent.opacity(0.32))
-                }
-                .overlay {
-                    if apps.isEmpty {
-                        Image(systemName: "folder").foregroundStyle(accent)
-                    } else {
-                        let smallIcon = iconSize * 0.30
-                        LazyVGrid(columns: Array(repeating: GridItem(.fixed(smallIcon), spacing: 3), count: 2), spacing: 3) {
-                            ForEach(apps.prefix(4)) { app in
-                                Image(nsImage: AppIcons.image(for: app))
-                                    .resizable()
-                                    .aspectRatio(contentMode: .fit)
-                                    .frame(width: smallIcon, height: smallIcon)
-                            }
-                        }
-                    }
-                }
-                .padding(iconSize * 0.075)
+            FolderThumbnail(apps: apps, size: iconSize, accent: accent)
         }
     }
 

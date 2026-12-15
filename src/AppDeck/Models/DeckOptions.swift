@@ -49,7 +49,7 @@ enum DeckDensity: String, CaseIterable, Identifiable, Codable {
 
     var columnWidth: CGFloat {
         switch self {
-        case .comfortable: 143
+        case .comfortable: 182
         case .compact: 116
         case .large: 171
         }
@@ -113,7 +113,12 @@ struct DeckOptions: Codable {
     var corner = HotCorner.off
     var showNames = true
     var iconScale: Double?
+    var preferredColumns: Int?
+    var preferredRows: Int?
     var frostedBackground = false
+    var usesWallpaper: Bool?
+    var wallpaperDim: Double?
+    var hidesDock: Bool?
     var backgroundOpacity = 0.82
     var showHiddenInSearch = false
     var clickOutsideToClose = true
@@ -124,6 +129,31 @@ struct DeckOptions: Codable {
     var iconScaleValue: Double {
         get { iconScale ?? 1 }
         set { iconScale = newValue }
+    }
+
+    var columnOverride: Int {
+        get { preferredColumns ?? 0 }
+        set { preferredColumns = newValue == 0 ? nil : newValue }
+    }
+
+    var rowOverride: Int {
+        get { preferredRows ?? 0 }
+        set { preferredRows = newValue == 0 ? nil : newValue }
+    }
+
+    var hideDock: Bool {
+        get { hidesDock ?? true }
+        set { hidesDock = newValue }
+    }
+
+    var useDesktopWallpaper: Bool {
+        get { usesWallpaper ?? true }
+        set { usesWallpaper = newValue }
+    }
+
+    var wallpaperDimming: Double {
+        get { wallpaperDim ?? 0.30 }
+        set { wallpaperDim = newValue }
     }
 }
 

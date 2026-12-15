@@ -3,8 +3,15 @@ import Observation
 
 @MainActor @Observable
 final class DeckStore {
-    enum DropPosition {
+    enum DropPosition: Equatable {
         case before, inside, after
+
+        static func at(_ x: CGFloat, width: CGFloat, canMerge: Bool) -> Self {
+            if !canMerge { return x < width / 2 ? .before : .after }
+            if x < width * 0.26 { return .before }
+            if x > width * 0.74 { return .after }
+            return .inside
+        }
     }
 
     private static let storageKey = "AppDeck.arrangement.v1"
@@ -18,6 +25,12 @@ final class DeckStore {
             if let data = try? JSONEncoder().encode(options) {
                 defaults.set(data, forKey: "AppDeck.options.v1")
             }
+            if options.display != oldValue.display || options.displayScreen != oldValue.displayScreen
+                || options.hideDock != oldValue.hideDock || options.frostedBackground != oldValue.frostedBackground
+                || options.usesWallpaper != oldValue.usesWallpaper {
+                displayOptionsChanged?()
+            }
+            if options.corner != oldValue.corner { hotCornerChanged?() }
         }
     }
     private(set) var isLoading = true
@@ -41,16 +54,26 @@ final class DeckStore {
     var folderPage = 0
     var isRenamingFolder = false
     var swipeOffset: CGFloat = 0
-    var columns = 7
-    var capacity = 28
+    private(set) var pageTurnOffset: CGFloat = 0
+    var draggedItemID: String?
+    private(set) var highlightedFolderID: String?
+    var homeColumns = 7
+    var homeCapacity = 28
+    var folderColumns = 4
+    var folderCapacity = 16
     var showCount = 0
     var launchError: String?
     var shortcutLabel: String?
     var dismiss: (() -> Void)?
     var showSettings: (() -> Void)?
+    var displayOptionsChanged: (() -> Void)?
+    var hotCornerChanged: (() -> Void)?
+    var desktopWallpaper: CGImage?
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var lastSuccessfulScan = Date.distantPast
+    @ObservationIgnored private var folderPulse: Task<Void, Never>?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -67,10 +90,13 @@ final class DeckStore {
 
     var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
     var isSearching: Bool { !trimmedQuery.isEmpty }
+    var isBrowsingFolder: Bool { !isSearching && openFolderID != nil }
     var openFolder: AppFolder? { arrangement.folders.first { $0.id == openFolderID } }
-    var isPaged: Bool { options.browsing == .pages }
+    var isPaged: Bool { isBrowsingFolder || options.browsing == .pages }
     var canArrange: Bool { !isSearching && (openFolderID != nil || options.sort == .manual) }
     var hiddenApps: [InstalledApp] { apps.filter { hiddenIDs.contains($0.id) } }
+    var columns: Int { isBrowsingFolder ? folderColumns : homeColumns }
+    var capacity: Int { isBrowsingFolder ? folderCapacity : homeCapacity }
 
     var items: [DeckItem] {
         if isSearching {
@@ -85,12 +111,16 @@ final class DeckStore {
                 .map { .app($0.0) }
         }
 
+        if let openFolder {
+            let visibleByID = Dictionary(uniqueKeysWithValues: apps.filter { !hiddenIDs.contains($0.id) }.map { ($0.id, $0) })
+            return openFolder.appIDs.compactMap { visibleByID[$0].map(DeckItem.app) }
+        }
+        return homeItems
+    }
+
+    var homeItems: [DeckItem] {
         let visible = apps.filter { !hiddenIDs.contains($0.id) }
         let appByID = Dictionary(uniqueKeysWithValues: visible.map { ($0.id, $0) })
-        if let openFolder {
-            return openFolder.appIDs.compactMap { appByID[$0].map(DeckItem.app) }
-        }
-
         let foldersByID = Dictionary(uniqueKeysWithValues: arrangement.folders.map { ($0.id, $0) })
         let grouped = Set(arrangement.folders.flatMap(\.appIDs))
         if options.sort != .manual {
@@ -110,24 +140,22 @@ final class DeckStore {
         return explicit + visible.filter { !placed.contains($0.id) && !grouped.contains($0.id) }.map(DeckItem.app)
     }
 
-    var pageCount: Int { isPaged ? max(1, (items.count + capacity - 1) / capacity) : 1 }
+    var pageCount: Int {
+        guard isPaged else { return 1 }
+        return pageCount(for: items.count, capacity: capacity)
+    }
 
     var currentPage: Int {
         let requested = isSearching ? searchPage : (openFolderID == nil ? page : folderPage)
         return min(max(requested, 0), pageCount - 1)
     }
 
-    var visibleItems: ArraySlice<DeckItem> {
-        pageItems(items, page: currentPage)
-    }
-
-    func pageItems(_ items: [DeckItem], page: Int) -> ArraySlice<DeckItem> {
-        let start = min(max(page, 0) * capacity, items.count)
-        return items[start..<min(start + capacity, items.count)]
+    func pageCount(for itemCount: Int, capacity: Int) -> Int {
+        max(1, (itemCount + capacity - 1) / capacity)
     }
 
     func refresh(force: Bool = false) {
-        guard refreshTask == nil || force else { return }
+        guard force || (refreshTask == nil && Date().timeIntervalSince(lastSuccessfulScan) >= 8) else { return }
         refreshTask?.cancel()
         let sources = options.extraSources
         refreshTask = Task { [weak self] in
@@ -136,6 +164,7 @@ final class DeckStore {
             self?.apps = result
             self?.isLoading = false
             self?.refreshTask = nil
+            self?.lastSuccessfulScan = Date()
         }
     }
 
@@ -145,6 +174,8 @@ final class DeckStore {
         selectedIndex = nil
         launchError = nil
         swipeOffset = 0
+        pageTurnOffset = 0
+        draggedItemID = nil
         if !options.rememberPage { page = 0 }
         showCount += 1
         refresh()
@@ -153,6 +184,7 @@ final class DeckStore {
     func setPage(_ newValue: Int) {
         let value = min(max(newValue, 0), pageCount - 1)
         guard value != currentPage else { return }
+        pageTurnOffset = swipeOffset
         if isSearching {
             searchPage = value
         } else if openFolderID != nil {
@@ -196,7 +228,7 @@ final class DeckStore {
                     }
                     NotificationCenter.default.post(name: .reopenForLaunchError, object: nil)
                     self?.launchError = String(localized: "Could not open \(app.name).")
-                    self?.refresh()
+                    self?.refresh(force: true)
                 }
             }
         }
@@ -257,7 +289,7 @@ final class DeckStore {
         persist()
     }
 
-    func createFolder(containing appID: String, nextTo targetID: String? = nil) {
+    func createFolder(containing appID: String, nextTo targetID: String? = nil, open: Bool = true) {
         materializeOrder()
         let id = "folder:" + UUID().uuidString
         let items = targetID.map { [$0, appID] } ?? [appID]
@@ -268,7 +300,11 @@ final class DeckStore {
         arrangement.folders.append(AppFolder(id: id, name: String(localized: "New Folder"), appIDs: items))
         persist()
         query = ""
-        openFolderID = id
+        if open {
+            openFolderID = id
+        } else {
+            highlightFolder(id)
+        }
     }
 
     func renameFolder(_ id: String, to name: String) {
@@ -293,6 +329,7 @@ final class DeckStore {
         removeFromLayout(appID)
         arrangement.folders[index].appIDs.append(appID)
         persist()
+        highlightFolder(folderID)
     }
 
     func moveOutOfFolder(_ appID: String) {
@@ -318,7 +355,7 @@ final class DeckStore {
         } else {
             if sourceIsApp && position == .inside {
                 switch target {
-                case .app(let app): createFolder(containing: source, nextTo: app.id)
+                case .app(let app): createFolder(containing: source, nextTo: app.id, open: false)
                 case .folder(let folder, _): moveToFolder(source, folderID: folder.id)
                 }
                 return true
@@ -350,6 +387,16 @@ final class DeckStore {
     private func materializeOrder() {
         let placed = Set(arrangement.order + arrangement.folders.flatMap(\.appIDs))
         arrangement.order += apps.map(\.id).filter { !placed.contains($0) }
+    }
+
+    private func highlightFolder(_ id: String) {
+        folderPulse?.cancel()
+        highlightedFolderID = id
+        folderPulse = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(175))
+            guard !Task.isCancelled else { return }
+            self?.highlightedFolderID = nil
+        }
     }
 
     private func recordLaunch(_ id: String) {
