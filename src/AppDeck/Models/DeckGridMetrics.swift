@@ -11,16 +11,23 @@ struct DeckGridMetrics: Equatable {
 
     init(
         size: CGSize, iconSize preferredSize: CGFloat, columnWidth: CGFloat,
-        folder: Bool = false, preferredColumns: Int = 0, preferredRows: Int = 0
+        folder: Bool = false, preferredColumns: Int = 0, preferredRows: Int = 0,
+        preferredRowHeight: CGFloat? = nil
     ) {
         iconSize = min(preferredSize, max(30, size.height - 32))
-        let availableColumns = Int(size.width / max(1, preferredColumns == 0 ? columnWidth : iconSize + 18))
-        let availableRows = Int(size.height / (iconSize + 31))
+        let availableColumns = Int(
+            (size.width + 0.5) / max(1, preferredColumns == 0 ? columnWidth : iconSize + 18)
+        )
+        let targetRowHeight = preferredRowHeight ?? (iconSize + 37)
+        let availableRows = Int(size.height / max(1, targetRowHeight))
         let columnsLimit = preferredColumns == 0 ? (folder ? 6 : 9) : min(9, preferredColumns)
-        let rowsLimit = preferredRows == 0 ? (folder ? 4 : 5) : min(5, preferredRows)
-        columns = max(1, min(columnsLimit, availableColumns))
-        rows = max(1, min(rowsLimit, availableRows))
-        rowHeight = max(1, size.height / CGFloat(rows))
-        tileWidth = max(1, (size.width - CGFloat(columns - 1) * 4) / CGFloat(columns))
+        let rowsLimit = preferredRows == 0 ? 4 : min(5, preferredRows)
+        let resolvedColumns = max(1, min(columnsLimit, availableColumns))
+        let resolvedRows = max(1, min(rowsLimit, availableRows))
+        columns = resolvedColumns
+        rows = resolvedRows
+        let fittedHeight = size.height / CGFloat(resolvedRows)
+        rowHeight = max(1, preferredRowHeight.map { min($0, fittedHeight) } ?? fittedHeight)
+        tileWidth = max(1, size.width / CGFloat(resolvedColumns))
     }
 }

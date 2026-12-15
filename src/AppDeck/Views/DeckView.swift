@@ -12,12 +12,6 @@ struct DeckView: View {
         GeometryReader { geometry in
             screen(size: geometry.size)
         }
-        .overlay {
-            DeckDragLayer(store: store, accent: accent)
-                .allowsHitTesting(false)
-                .accessibilityHidden(true)
-        }
-        .coordinateSpace(name: DeckPointerLayout.coordinateSpace)
         .background { backdrop }
         .foregroundStyle(ink)
         .preferredColorScheme(.dark)
@@ -62,6 +56,10 @@ struct DeckView: View {
                 Color.black.opacity(0.19)
                     .ignoresSafeArea()
                     .onTapGesture { store.openFolderID = nil }
+                    .onDrop(
+                        of: [DeckDragPayload.type],
+                        delegate: DeckFolderBackdropDropDelegate(store: store)
+                    )
                     .accessibilityHidden(true)
                     .transition(.opacity)
                 DeckFolderView(folder: folder, store: store, accent: accent, available: size)
@@ -82,29 +80,48 @@ struct DeckView: View {
 
     private func launcher(size: CGSize) -> some View {
         let fullscreen = store.options.display == .fullScreen
-        let sides = min(fullscreen ? 36 : 24, max(12, size.width * 0.025))
-        let top = min(fullscreen ? 38 : 19, max(12, size.height * 0.039))
-        let available = CGSize(width: size.width - 2 * sides, height: size.height - top - 112)
+        let sides = fullscreen
+            ? max(28, min(92, size.width * 0.062585))
+            : min(24, max(12, size.width * 0.025))
+        let top = fullscreen ? 19 : min(24, max(12, size.height * 0.025))
+        let searchGap: CGFloat = fullscreen ? 29 : 19
+        let paginationHeight: CGFloat = fullscreen ? 36 : 43
+        let available = CGSize(
+            width: size.width - 2 * sides,
+            height: size.height - top - 40 - searchGap - paginationHeight
+        )
         let scale = store.options.iconScaleValue
+        // DeckTile reserves 5 pt inside each row; keep the visible row pitch at 139.15 pt.
+        let desiredRowHeight = (store.options.density.iconSize + 65.15) * scale
         let metrics = DeckGridMetrics(
             size: available, iconSize: store.options.density.iconSize * scale,
             columnWidth: store.options.density.columnWidth * scale,
-            preferredColumns: store.options.columnOverride, preferredRows: store.options.rowOverride
+            preferredColumns: store.options.columnOverride, preferredRows: store.options.rowOverride,
+            preferredRowHeight: desiredRowHeight
         )
 
         return VStack(spacing: 0) {
-            DeckSearchBar(store: store, focused: $searchFocused).padding(.bottom, 19)
+            DeckSearchBar(store: store, focused: $searchFocused).padding(.bottom, searchGap)
             DeckGrid(store: store, metrics: metrics, accent: accent)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background { Color.clear.contentShape(Rectangle()).onTapGesture(perform: closeFromBackground) }
+                .offset(x: fullscreen ? -1 : 0)
+                .background {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture(perform: closeFromBackground)
+                }
+                .simultaneousGesture(
+                    pageDragGesture(in: available.width),
+                    including: store.isPaged && store.pageCount > 1 ? .all : .none
+                )
             Group {
                 if !store.isBrowsingFolder { DeckPagination(store: store) }
             }
-            .frame(height: 43)
+            .frame(height: paginationHeight)
         }
         .padding(.horizontal, sides)
         .padding(.top, top)
-        .padding(.bottom, 10)
+        .padding(.bottom, fullscreen ? 0 : 10)
     }
 
     private var backdrop: some View {
@@ -116,8 +133,9 @@ struct DeckView: View {
                         .scaledToFill()
                         .frame(width: geometry.size.width, height: geometry.size.height)
                         .clipped()
-                        .overlay { Color.black.opacity(store.options.wallpaperDimming) }
+                        .opacity(store.options.wallpaperOpacity)
                 }
+                Color.black.opacity(store.options.wallpaperDimming)
             } else {
                 if store.options.frostedBackground { FrostedBackdrop() }
                 LinearGradient(
@@ -136,22 +154,41 @@ struct DeckView: View {
         if store.options.clickOutsideToClose { store.dismiss?() }
     }
 
-}
-
-private struct DeckDragLayer: View {
-    let store: DeckStore
-    let accent: Color
-
-    var body: some View {
-        if let preview = store.dragPreview {
-            DeckArtwork(item: preview.item, size: preview.iconSize, accent: accent)
-                .frame(width: preview.iconSize, height: preview.iconSize)
-                .scaleEffect(1.08)
-                .shadow(color: .black.opacity(0.46), radius: 12, y: 7)
-                .position(preview.point)
-                .transition(.opacity)
-        }
+    private func pageDragGesture(in width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 10)
+            .onChanged { value in
+                guard !store.isRenamingFolder, store.draggingItemID == nil else { return }
+                let dx = value.translation.width
+                guard abs(dx) >= abs(value.translation.height) * 0.65 else { return }
+                let raw = dx / max(300, width * 0.70)
+                let atEdge = (dx > 0 && store.currentPage == 0)
+                    || (dx < 0 && store.currentPage == store.pageCount - 1)
+                store.swipeOffset = atEdge
+                    ? min(max(raw * 0.32, -0.11), 0.11)
+                    : min(max(raw, -0.96), 0.96)
+            }
+            .onEnded { value in
+                guard !store.isRenamingFolder, store.draggingItemID == nil else {
+                    store.swipeOffset = 0
+                    return
+                }
+                let dx = value.translation.width
+                let predicted = value.predictedEndTranslation.width
+                let horizontal = abs(dx) >= abs(value.translation.height) * 0.65
+                    || abs(predicted) >= abs(value.predictedEndTranslation.height) * 0.65
+                let page = store.currentPage
+                let atEdge = (dx > 0 && page == 0) || (dx < 0 && page == store.pageCount - 1)
+                let reachedDistance = abs(dx) >= max(46, width * 0.12)
+                let projected = abs(predicted) >= max(110, width * 0.24)
+                let flick = (dx < 0 && predicted < -90) || (dx > 0 && predicted > 90)
+                let advance = horizontal && !atEdge && (reachedDistance || projected || flick)
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.28, extraBounce: 0)) {
+                    if advance { store.setPage(page + (dx < 0 ? 1 : -1)) }
+                    store.swipeOffset = 0
+                }
+            }
     }
+
 }
 
 private struct FrostedBackdrop: NSViewRepresentable {

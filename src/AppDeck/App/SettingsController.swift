@@ -6,6 +6,7 @@ import SwiftUI
 final class SettingsController: NSObject, NSWindowDelegate {
     private let store: DeckStore
     private let setShortcut: (DeckShortcut?) -> Bool
+    private let navigation = SettingsNavigation()
     private var window: NSWindow?
     private var eventMonitor: Any?
     private let recording = ShortcutRecording()
@@ -15,23 +16,33 @@ final class SettingsController: NSObject, NSWindowDelegate {
         self.setShortcut = setShortcut
     }
 
-    func show() {
+    func show(section: SettingsSection? = nil) {
+        if let section { navigation.section = section }
         if window == nil {
-            let window = NSWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 580, height: 590),
-                styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: true
+            let panel = SettingsWindow(
+                contentRect: NSRect(x: 0, y: 0, width: 441, height: 644),
+                styleMask: [.borderless], backing: .buffered, defer: true
             )
-            window.title = String(localized: "Launchpad Settings")
-            window.isReleasedWhenClosed = false
-            window.delegate = self
-            window.contentView = NSHostingView(rootView: SettingsView(
+            panel.title = String(localized: "Launchpad Settings")
+            panel.isReleasedWhenClosed = false
+            panel.delegate = self
+            panel.isOpaque = false
+            panel.backgroundColor = .clear
+            panel.hasShadow = true
+            panel.isMovableByWindowBackground = true
+            panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+            let hosting = NSHostingView(rootView: SettingsView(
                 store: store,
+                navigation: navigation,
                 recording: recording,
                 startRecording: { [weak self] in self?.beginRecording() },
-                resetShortcut: { [weak self] in self?.resetShortcut() }
+                resetShortcut: { [weak self] in self?.resetShortcut() },
+                close: { [weak self] in self?.window?.close() }
             ))
-            window.center()
-            self.window = window
+            hosting.sizingOptions = []
+            panel.contentView = hosting
+            panel.center()
+            self.window = panel
         }
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
@@ -104,4 +115,9 @@ final class SettingsController: NSObject, NSWindowDelegate {
         }
         return nil
     }
+}
+
+private final class SettingsWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
 }

@@ -16,7 +16,7 @@ struct DeckFolderView: View {
 
     var body: some View {
         let width = min(1450, max(1, available.width * 0.875))
-        let gridWidth = max(1, width - 32)
+        let gridWidth = max(1, width)
         let count = store.items.count
         let icon = store.options.density.iconSize * store.options.iconScaleValue
         let rowHeight = icon + 37
@@ -30,9 +30,9 @@ struct DeckFolderView: View {
             preferredColumns: columns, preferredRows: rows
         )
 
-        VStack(spacing: 16) {
+        VStack(spacing: 28) {
             FolderNameField(folder: folder, store: store)
-                .font(.system(size: 24, weight: .medium))
+                .font(.system(size: 26, weight: .medium))
                 .frame(height: 35)
 
             VStack(spacing: 0) {
@@ -43,7 +43,6 @@ struct DeckFolderView: View {
                         .frame(height: 37)
                 }
             }
-            .padding(.horizontal, 16)
             .padding(.vertical, 17.5)
             .background {
                 DeckGlassSurface(radius: 28)
@@ -54,11 +53,10 @@ struct DeckFolderView: View {
         .frame(width: width)
         .accessibilityElement(children: .contain)
         .accessibilityLabel(folder.name)
-        .onGeometryChange(for: CGRect.self) { proxy in
-            proxy.frame(in: .named(DeckPointerLayout.coordinateSpace))
-        } action: { frame in
-            store.folderPanel = frame
-        }
+        .onDrop(
+            of: [DeckDragPayload.type],
+            delegate: DeckFolderSurfaceDropDelegate(store: store)
+        )
     }
 }
 

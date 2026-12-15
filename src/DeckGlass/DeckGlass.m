@@ -14,6 +14,11 @@ NSView *DeckMakeGlassSurface(CGFloat cornerRadius) {
         if ([glass respondsToSelector:@selector(setCornerRadius:)] &&
             [glass respondsToSelector:@selector(setContentView:)]) {
             glass.cornerRadius = cornerRadius;
+            // Clear glass stays transparent and keeps the wallpaper's hue, matching Dock.
+            [glass setValue:@1 forKey:@"style"];
+            if ([glass respondsToSelector:NSSelectorFromString(@"setEffectIsInteractive:")]) {
+                [glass setValue:@YES forKey:@"effectIsInteractive"];
+            }
             NSView *content = [[NSView alloc] initWithFrame:NSZeroRect];
             content.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
             glass.contentView = content;

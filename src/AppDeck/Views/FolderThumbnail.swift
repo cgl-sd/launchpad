@@ -38,10 +38,11 @@ struct FolderThumbnail: View {
     let apps: [InstalledApp]
     let size: CGFloat
     let accent: Color
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let miniature = size * 0.216
-        let spacing = size * 0.028
+        let miniature = size * 0.222
+        let spacing = size * 0.03165
         let shape = RoundedRectangle(cornerRadius: size * 0.23)
         let preview = apps.prefix(Self.capacity)
         DeckGlassSurface(radius: size * 0.23)
@@ -59,6 +60,11 @@ struct FolderThumbnail: View {
                                     Group {
                                         if index < preview.count {
                                             AppIconView(app: preview[index], miniature: true)
+                                                .id(preview[index].id)
+                                                .transition(
+                                                    reduceMotion ? .identity
+                                                        : .scale(scale: 0.68).combined(with: .opacity)
+                                                )
                                         } else {
                                             Color.clear
                                         }
@@ -70,5 +76,9 @@ struct FolderThumbnail: View {
                     }
                 }
             }
+            .animation(
+                reduceMotion ? nil : .snappy(duration: 0.30, extraBounce: 0.12),
+                value: apps.map(\.id)
+            )
     }
 }

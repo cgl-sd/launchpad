@@ -31,7 +31,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let hotkey = GlobalHotkey(shortcut: deck.store.options.shortcut) { [weak self] in self?.deck.toggle() }
         self.hotkey = hotkey
         deck.store.shortcutLabel = hotkey.label
-        deck.store.showSettings = { [weak self] in self?.showSettings() }
+        deck.store.showSettings = { [weak self] section in self?.presentSettings(section: section) }
+        deck.store.restart = { [weak self] in self?.restart() }
         deck.store.hotCornerChanged = { [weak self] in self?.updateCornerTimer() }
 
         NotificationCenter.default.addObserver(
@@ -63,8 +64,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func showLauncher() { deck.show() }
     @objc private func showSettings() {
+        presentSettings(section: nil)
+    }
+
+    private func presentSettings(section: SettingsSection?) {
         deck.dismiss(reactivatePrevious: false)
-        settings.show()
+        settings.show(section: section)
+    }
+
+    private func restart() {
+        let bundleURL = Bundle.main.bundleURL
+        deck.dismiss(reactivatePrevious: false)
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration) { _, _ in
+            Task { @MainActor in NSApp.terminate(nil) }
+        }
     }
 
     private func setShortcut(_ shortcut: DeckShortcut?) -> Bool {

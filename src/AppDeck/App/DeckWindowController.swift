@@ -5,7 +5,6 @@ import SwiftUI
 @MainActor
 final class DeckWindowController {
     let store = DeckStore()
-    private lazy var pointer = DeckPointerController(store: store)
     private let window = DeckWindow(
         contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true
     )
@@ -24,9 +23,11 @@ final class DeckWindowController {
         window.isReleasedWhenClosed = false
         window.isRestorable = false
         window.isOpaque = true
-        window.backgroundColor = NSColor(srgbRed: 0.08, green: 0.14, blue: 0.22, alpha: 1)
+        window.backgroundColor = NSColor(srgbRed: 0.035, green: 0.055, blue: 0.095, alpha: 1)
         window.hasShadow = false
-        window.level = .modalPanel
+        // Stay above the system menu bar so the borderless launcher covers it locally
+        // without asking AppKit to hide the menu bar (which also hides the Dock).
+        window.level = .statusBar
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient, .ignoresCycle]
         if #available(macOS 15, *) {
             window.collectionBehavior.insert(.canJoinAllApplications)
@@ -60,11 +61,13 @@ final class DeckWindowController {
     private func applyDisplayConfiguration() {
         window.isOpaque = !store.options.frostedBackground
         window.backgroundColor = store.options.frostedBackground
-            ? .clear : NSColor(srgbRed: 0.08, green: 0.14, blue: 0.22, alpha: 1)
+            ? .clear : NSColor(srgbRed: 0.035, green: 0.055, blue: 0.095, alpha: 1)
+        window.level = store.options.display == .fullScreen ? .statusBar : .modalPanel
         window.hasShadow = store.options.display == .window
         window.isMovableByWindowBackground = store.options.display == .window
-        if store.options.display == .fullScreen && store.options.hideDock {
-            NSApp.presentationOptions = [.autoHideDock, .autoHideMenuBar]
+        if store.options.display == .fullScreen {
+            NSApp.presentationOptions = store.options.hideDock
+                ? [.autoHideDock, .autoHideMenuBar] : []
         } else if let previousPresentation {
             NSApp.presentationOptions = previousPresentation
         }
@@ -85,9 +88,21 @@ final class DeckWindowController {
             x: available.midX - size.width / 2, y: available.midY - size.height / 2,
             width: size.width, height: size.height
         )
-        let fullFrame = store.options.hideDock ? screen.frame : available
+        let fullFrame = Self.fullScreenFrame(
+            screenFrame: screen.frame, visibleFrame: screen.visibleFrame, hideDock: store.options.hideDock
+        )
         window.setFrame(store.options.display == .fullScreen ? fullFrame : centered, display: window.isVisible)
         updateWallpaper(for: screen)
+    }
+
+    static func fullScreenFrame(screenFrame: NSRect, visibleFrame: NSRect, hideDock: Bool) -> NSRect {
+        guard !hideDock else { return screenFrame }
+        return NSRect(
+            x: visibleFrame.minX,
+            y: visibleFrame.minY,
+            width: visibleFrame.width,
+            height: screenFrame.maxY - visibleFrame.minY
+        )
     }
 
     private func updateWallpaper(for screen: NSScreen) {
@@ -132,7 +147,6 @@ final class DeckWindowController {
 
     func dismiss(reactivatePrevious: Bool = true) {
         guard window.isVisible else { return }
-        pointer.cancel()
         wallpaperTask?.cancel()
         wallpaperTask = nil
         window.orderOut(nil)
@@ -156,10 +170,6 @@ final class DeckWindowController {
 
         let events: [(NSEvent.EventTypeMask, (NSEvent) -> NSEvent?)] = [
             (.keyDown, { [weak self] in self?.handleKey($0) }),
-            ([.leftMouseDown, .leftMouseDragged, .leftMouseUp], { [weak self] in
-                guard let self else { return $0 }
-                return self.handlePointer($0)
-            }),
             ([.scrollWheel, .swipe], { [weak self] in
                 self?.handleScroll($0)
                 return $0
@@ -170,24 +180,6 @@ final class DeckWindowController {
                 monitors.append(monitor)
             }
         }
-    }
-
-    private func handlePointer(_ event: NSEvent) -> NSEvent? {
-        guard event.window === window || (pointer.isTracking && event.type != .leftMouseDown),
-              let content = window.contentView else { return event }
-        if event.type == .leftMouseDown && event.modifierFlags.contains(.control) { return event }
-        let inWindow = event.window === window ? event.locationInWindow : window.convertPoint(fromScreen: NSEvent.mouseLocation)
-        let local = content.convert(inWindow, from: nil)
-        let point = CGPoint(x: local.x - content.bounds.minX,
-                            y: content.isFlipped ? local.y - content.bounds.minY : content.bounds.maxY - local.y)
-        let handled: Bool
-        switch event.type {
-        case .leftMouseDown: handled = pointer.press(at: point)
-        case .leftMouseDragged: handled = pointer.move(to: point, time: event.timestamp)
-        case .leftMouseUp: handled = pointer.release(at: point, time: event.timestamp)
-        default: handled = false
-        }
-        return handled ? nil : event
     }
 
     private func handleKey(_ event: NSEvent) -> NSEvent? {
@@ -205,7 +197,6 @@ final class DeckWindowController {
 
         switch Int(event.keyCode) {
         case kVK_Escape:
-            if pointer.cancel() { return nil }
             store.escape()
             return nil
         case kVK_PageDown:
@@ -306,4 +297,8 @@ final class DeckWindowController {
 private final class DeckWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
+        frameRect
+    }
 }

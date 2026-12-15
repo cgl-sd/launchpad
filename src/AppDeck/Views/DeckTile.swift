@@ -4,6 +4,10 @@ struct DeckTile: View {
     let item: DeckItem
     let height: CGFloat
     let iconSize: CGFloat
+    let tileWidth: CGFloat
+    let column: Int
+    let columns: Int
+    let canMerge: Bool
     let isSelected: Bool
     let accent: Color
     let store: DeckStore
@@ -25,11 +29,15 @@ struct DeckTile: View {
             } label: {
                 DeckArtwork(item: item, size: iconSize, accent: accent)
                     .frame(width: iconSize, height: iconSize)
+                    .scaleEffect(hovering == .inside ? 1.055 : 1)
+                    .offset(x: hovering == .before ? 5 : (hovering == .after ? -5 : 0))
                     .contentShape(Rectangle())
-                    .scaleEffect(reduceMotion ? 1 : ((hovering == .inside || merged) ? 1.11 : 1))
-                    .animation(reduceMotion ? nil : .spring(response: 0.26, dampingFraction: 0.60), value: merged)
             }
             .buttonStyle(.plain)
+            .deckDraggable(enabled: store.canArrange) {
+                store.beginDragging(item.id)
+                return DeckDragPayload.provider(for: item.id)
+            }
             .accessibilityLabel(item.name)
             .accessibilityAddTraits(isSelected ? .isSelected : [])
 
@@ -43,11 +51,10 @@ struct DeckTile: View {
                     .accessibilityHidden(true)
             }
         }
-        .offset(x: reduceMotion ? 0 : nudgedDistance)
         .frame(maxWidth: .infinity)
         .frame(height: height - 5)
         .background(
-            (isSelected || hovering == .inside ? accent.opacity(0.12) : .clear),
+            (isSelected || hovering == .inside) ? accent.opacity(0.12) : .clear,
             in: RoundedRectangle(cornerRadius: 14)
         )
         .overlay {
@@ -66,27 +73,23 @@ struct DeckTile: View {
                     .allowsHitTesting(false)
             }
         }
+        .onDrop(
+            of: [DeckDragPayload.type],
+            delegate: DeckTileDropDelegate(
+                item: item, tileWidth: tileWidth, canMerge: canMerge,
+                column: column, columns: columns, store: store
+            )
+        )
         .contextMenu { contextMenu }
-        .opacity(store.dragSourceID == item.id ? 0.28 : 1)
-        .animation(reduceMotion ? nil : .spring(response: 0.25, dampingFraction: 0.65), value: hovering)
+        .animation(
+            reduceMotion ? nil : .snappy(duration: 0.22, extraBounce: 0.16),
+            value: hovering
+        )
     }
 
     private var hovering: DeckStore.DropPosition? {
-        guard let target = store.pointerDropTarget, target.id == item.id else { return nil }
+        guard let target = store.dropTarget, target.id == item.id else { return nil }
         return target.position
-    }
-
-    private var merged: Bool {
-        if case .folder = item { return store.highlightedFolderID == item.id }
-        return false
-    }
-
-    private var nudgedDistance: CGFloat {
-        switch hovering {
-        case .before: 8
-        case .after: -8
-        case .inside, nil: 0
-        }
     }
 
     @ViewBuilder
@@ -127,6 +130,17 @@ struct DeckTile: View {
                     Button("Page \(page + 1)") { store.moveToPage(item.id, page: page) }
                 }
             }
+        }
+    }
+}
+
+private extension View {
+    @ViewBuilder
+    func deckDraggable(enabled: Bool, provider: @escaping () -> NSItemProvider) -> some View {
+        if enabled {
+            onDrag(provider)
+        } else {
+            self
         }
     }
 }

@@ -55,15 +55,8 @@ final class DeckStore {
     var isRenamingFolder = false
     var swipeOffset: CGFloat = 0
     private(set) var pageTurnOffset: CGFloat = 0
-    var dragPreview: DeckDragPreview? {
-        didSet {
-            let id = dragPreview?.item.id
-            if dragSourceID != id { dragSourceID = id }
-        }
-    }
-    private(set) var dragSourceID: String?
-    var pointerDropTarget: DeckDropTarget?
-    private(set) var highlightedFolderID: String?
+    private(set) var draggingItemID: String?
+    private(set) var dropTarget: DeckDropTarget?
     var homeColumns = 7
     var homeCapacity = 28
     var folderColumns = 4
@@ -72,7 +65,8 @@ final class DeckStore {
     var launchError: String?
     var shortcutLabel: String?
     var dismiss: (() -> Void)?
-    var showSettings: (() -> Void)?
+    var showSettings: ((SettingsSection?) -> Void)?
+    var restart: (() -> Void)?
     var displayOptionsChanged: (() -> Void)?
     var hotCornerChanged: (() -> Void)?
     var desktopWallpaper: CGImage?
@@ -80,12 +74,9 @@ final class DeckStore {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private var lastSuccessfulScan = Date.distantPast
-    @ObservationIgnored private var folderPulse: Task<Void, Never>?
-    @ObservationIgnored var rootPointerLayout: DeckPointerLayout?
-    @ObservationIgnored var folderPointerLayout: DeckPointerLayout?
-    @ObservationIgnored var scrollContent: CGRect?
-    @ObservationIgnored var paginationFrame: CGRect?
-    @ObservationIgnored var folderPanel: CGRect?
+    @ObservationIgnored private var edgePagingTask: Task<Void, Never>?
+    @ObservationIgnored private var edgePagingDirection = 0
+    @ObservationIgnored private var dragExitTask: Task<Void, Never>?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -106,7 +97,7 @@ final class DeckStore {
     var openFolder: AppFolder? { arrangement.folders.first { $0.id == openFolderID } }
     var isPaged: Bool { isBrowsingFolder || options.browsing == .pages }
     var canArrange: Bool { !isSearching }
-    var pointerLayout: DeckPointerLayout? { isBrowsingFolder ? folderPointerLayout : rootPointerLayout }
+    var draggingFolder: Bool { draggingItemID?.hasPrefix("folder:") == true }
     var hiddenApps: [InstalledApp] { apps.filter { hiddenIDs.contains($0.id) } }
     var columns: Int { isBrowsingFolder ? folderColumns : homeColumns }
     var capacity: Int { isBrowsingFolder ? folderCapacity : homeCapacity }
@@ -188,13 +179,7 @@ final class DeckStore {
         launchError = nil
         swipeOffset = 0
         pageTurnOffset = 0
-        dragPreview = nil
-        pointerDropTarget = nil
-        rootPointerLayout = nil
-        folderPointerLayout = nil
-        scrollContent = nil
-        paginationFrame = nil
-        folderPanel = nil
+        clearDragState()
         if !options.rememberPage { page = 0 }
         showCount += 1
         refresh()
@@ -289,6 +274,17 @@ final class DeckStore {
         persist()
     }
 
+    func tidyLayout() {
+        let visible = homeItems.map(\.id)
+        let visibleSet = Set(visible)
+        arrangement.order = visible + arrangement.order.filter { !visibleSet.contains($0) }
+        options.sort = .manual
+        query = ""
+        openFolderID = nil
+        page = 0
+        persist()
+    }
+
     func exportLayout(to url: URL) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -321,8 +317,6 @@ final class DeckStore {
         query = ""
         if open {
             openFolderID = id
-        } else {
-            highlightFolder(id)
         }
     }
 
@@ -348,7 +342,6 @@ final class DeckStore {
         removeFromLayout(appID)
         arrangement.folders[index].appIDs.append(appID)
         persist()
-        highlightFolder(folderID)
     }
 
     func moveOutOfFolder(_ appID: String) {
@@ -405,29 +398,95 @@ final class DeckStore {
         setPage(targetPage)
     }
 
-    func pointerPage(at point: CGPoint) -> Int? {
-        guard let frame = paginationFrame, frame.contains(point), (2...15).contains(pageCount) else { return nil }
-        return min(pageCount - 1, Int((point.x - frame.minX) / max(1, frame.width) * CGFloat(pageCount)))
+    func beginDragging(_ id: String) {
+        dragExitTask?.cancel()
+        dragExitTask = nil
+        draggingItemID = id
+        dropTarget = nil
     }
 
-    func setPointerViewport(_ viewport: CGRect, metrics: DeckGridMetrics, folder: Bool) {
-        let frame = !folder && options.browsing == .scroll ? (scrollContent ?? viewport) : viewport
-        let layout = DeckPointerLayout(viewport: viewport, content: frame, metrics: metrics, showsNames: options.showNames)
-        if folder {
-            folderPointerLayout = layout
-        } else {
-            rootPointerLayout = layout
+    func keepDraggingActive() {
+        dragExitTask?.cancel()
+        dragExitTask = nil
+    }
+
+    func updateDropTarget(_ target: DeckDropTarget?) {
+        keepDraggingActive()
+        guard dropTarget != target else { return }
+        dropTarget = target
+    }
+
+    func clearDropTarget(_ id: String) {
+        if dropTarget?.id == id { dropTarget = nil }
+    }
+
+    func clearDragState() {
+        dragExitTask?.cancel()
+        dragExitTask = nil
+        draggingItemID = nil
+        dropTarget = nil
+        cancelDropEdgePaging()
+    }
+
+    func finishDraggingAfterExit() {
+        cancelDropEdgePaging()
+        guard dropTarget == nil else {
+            keepDraggingActive()
+            return
+        }
+        dragExitTask?.cancel()
+        dragExitTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(180))
+            guard let self, !Task.isCancelled, self.draggingItemID != nil, self.dropTarget == nil else { return }
+            self.dragExitTask = nil
+            self.draggingItemID = nil
+            self.dropTarget = nil
         }
     }
 
-    func setPointerContent(_ content: CGRect) {
-        scrollContent = content
-        if let rootPointerLayout {
-            self.rootPointerLayout = DeckPointerLayout(
-                viewport: rootPointerLayout.viewport, content: content, metrics: rootPointerLayout.metrics,
-                showsNames: options.showNames
-            )
+    func canDrop(_ sourceID: String, on target: DeckItem, position: DropPosition) -> Bool {
+        guard sourceID != target.id, canArrange,
+              items.contains(where: { $0.id == target.id }) else { return false }
+        let sourceIsApp = apps.contains { $0.id == sourceID }
+        let sourceIsFolder = arrangement.folders.contains { $0.id == sourceID }
+        guard sourceIsApp || sourceIsFolder else { return false }
+        if let folder = openFolder {
+            return sourceIsApp && folder.appIDs.contains(target.id) && position != .inside
         }
+        if position == .inside { return sourceIsApp }
+        return true
+    }
+
+    func updateDropEdge(_ direction: Int?) {
+        let step: Int
+        switch direction {
+        case -1: step = -1
+        case 1: step = 1
+        default: step = 0
+        }
+        guard draggingItemID != nil, isPaged, step != 0,
+              (0..<pageCount).contains(currentPage + step) else {
+            cancelDropEdgePaging()
+            return
+        }
+        if edgePagingDirection == step && edgePagingTask != nil { return }
+        edgePagingTask?.cancel()
+        edgePagingDirection = step
+        edgePagingTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(450))
+            guard let self, !Task.isCancelled, self.draggingItemID != nil else { return }
+            let destination = self.currentPage + step
+            self.edgePagingTask = nil
+            self.edgePagingDirection = 0
+            guard (0..<self.pageCount).contains(destination) else { return }
+            self.setPage(destination)
+        }
+    }
+
+    func cancelDropEdgePaging() {
+        edgePagingTask?.cancel()
+        edgePagingTask = nil
+        edgePagingDirection = 0
     }
 
     private func adoptVisibleOrder() {
@@ -441,16 +500,6 @@ final class DeckStore {
     private func materializeOrder() {
         let placed = Set(arrangement.order + arrangement.folders.flatMap(\.appIDs))
         arrangement.order += apps.map(\.id).filter { !placed.contains($0) }
-    }
-
-    private func highlightFolder(_ id: String) {
-        folderPulse?.cancel()
-        highlightedFolderID = id
-        folderPulse = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(175))
-            guard !Task.isCancelled else { return }
-            self?.highlightedFolderID = nil
-        }
     }
 
     private func recordLaunch(_ id: String) {

@@ -27,7 +27,7 @@ enum DeckSort: String, CaseIterable, Identifiable, Codable {
     var id: Self { self }
     var title: String {
         switch self {
-        case .manual: String(localized: "Custom order")
+        case .manual: String(localized: "Custom")
         case .name: String(localized: "Name")
         case .added: String(localized: "Date added")
         case .recent: String(localized: "Last opened")
@@ -49,7 +49,7 @@ enum DeckDensity: String, CaseIterable, Identifiable, Codable {
 
     var columnWidth: CGFloat {
         switch self {
-        case .comfortable: 182
+        case .comfortable: 183.75
         case .compact: 116
         case .large: 171
         }
@@ -118,6 +118,7 @@ struct DeckOptions: Codable {
     var frostedBackground = false
     var usesWallpaper: Bool?
     var wallpaperDim: Double?
+    var wallpaperOpacityAmount: Double?
     var hidesDock: Bool?
     var backgroundOpacity = 0.82
     var showHiddenInSearch = false
@@ -152,8 +153,13 @@ struct DeckOptions: Codable {
     }
 
     var wallpaperDimming: Double {
-        get { wallpaperDim ?? 0.30 }
+        get { wallpaperDim ?? 0.19 }
         set { wallpaperDim = newValue }
+    }
+
+    var wallpaperOpacity: Double {
+        get { wallpaperOpacityAmount ?? 0.86 }
+        set { wallpaperOpacityAmount = newValue }
     }
 }
 
