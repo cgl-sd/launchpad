@@ -203,11 +203,13 @@ private struct DeckFloatingDragOverlay: View {
     let accent: Color
     let showNames: Bool
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     var body: some View {
         let size = drag.floatingSize
         let center = drag.floatingCenter
         let scale = drag.floatingScale
+        let previewingMerge = drag.isDragging && drag.mergeTargetID != nil
 
         DeckArtwork(item: item, size: size, accent: accent)
             .frame(width: size, height: size)
@@ -218,7 +220,7 @@ private struct DeckFloatingDragOverlay: View {
                 x: 0,
                 y: drag.phase == .dragging ? 8 : 2
             )
-            .opacity(drag.settleOpacity)
+            .opacity(previewingMerge && !reduceTransparency ? 0.60 : drag.settleOpacity)
             .position(x: center.x, y: center.y)
             .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.82), value: scale)
             .allowsHitTesting(false)

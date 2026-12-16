@@ -19,21 +19,36 @@ struct DeckTile: View {
             || store.draggingItemID == item.id
             || store.morphingFolderID == item.id
         let isMerging = store.drag.mergeTargetID == item.id || store.mergeTargetID == item.id
+        let mergeScale: CGFloat = switch item {
+        case .app: 0.90
+        case .folder: 1.08
+        }
         let isPressed = store.pressedItemID == item.id
         let isLaunching = store.launchingItemID == item.id
 
         VStack(spacing: 5) {
             artwork
                 .frame(width: iconSize, height: iconSize)
-                .scaleEffect(isLaunching ? 0.90 : (isPressed ? 0.94 : (isMerging ? 0.94 : 1.0)))
+                .scaleEffect(isLaunching ? 0.90 : (isPressed ? 0.94 : (isMerging ? mergeScale : 1)))
                 .background {
-                    if isMerging {
-                        FolderGlassSurface(radius: iconSize * 0.27)
-                            .padding(-iconSize * 0.13)
-                            .transition(.scale(scale: 0.78).combined(with: .opacity))
+                    if isMerging, case .app = item {
+                        // Leave room for the label in the five-point gap below the icon.
+                        RoundedRectangle(cornerRadius: iconSize * 0.27, style: .continuous)
+                            .fill(.white.opacity(0.075))
+                            .strokeBorder(
+                                LinearGradient(
+                                    colors: [.white.opacity(0.40), .white.opacity(0.12), .white.opacity(0.30)],
+                                    startPoint: .top, endPoint: .bottom
+                                ),
+                                lineWidth: 0.75
+                            )
+                            .shadow(color: .black.opacity(0.25), radius: 1)
+                            .padding(-3)
+                            .allowsHitTesting(false)
+                            .transition(.scale(scale: 0.90).combined(with: .opacity))
                     }
                 }
-                .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.80), value: isMerging)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isMerging)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: isPressed)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: isLaunching)
                 .padding(6)
