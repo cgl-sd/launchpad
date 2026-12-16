@@ -63,10 +63,10 @@ final class DeckMoreMenuController {
         menu.addItem(sorting)
         menu.addItem(.separator())
 
-        let display = submenuItem(title: "显示模式") { [self] submenu in
+        let display = submenuItem(title: "显示模式", subtitle: store.options.dockDisplayMode.title) { [self] submenu in
             for mode in DisplayMode.allCases {
-                submenu.addItem(item(title: mode.title, state: store.options.display == mode ? .on : .off) {
-                    store.options.display = mode
+                submenu.addItem(item(title: mode.title, state: store.options.dockDisplayMode == mode ? .on : .off) {
+                    store.options.dockDisplayMode = mode
                 })
             }
         }

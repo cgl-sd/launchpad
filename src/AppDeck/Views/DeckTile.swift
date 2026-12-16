@@ -2,6 +2,8 @@ import SwiftUI
 
 struct DeckTile: View {
     let item: DeckItem
+    let pageIndex: Int
+    let slotIndex: Int
     let height: CGFloat
     let iconSize: CGFloat
     let tileWidth: CGFloat
@@ -9,38 +11,37 @@ struct DeckTile: View {
     let isSelected: Bool
     let accent: Color
     let store: DeckStore
+
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    @ViewBuilder
     var body: some View {
-        if case .folder = item {
-            tile.anchorPreference(key: DeckFolderAnchors.self, value: .bounds) { [item.id: $0] }
-        } else {
-            tile
-        }
-    }
+        let isHiddenForDrag = store.drag.hiddenItemID == item.id
+            || store.draggingItemID == item.id
+            || store.morphingFolderID == item.id
+        let isMerging = store.drag.mergeTargetID == item.id || store.mergeTargetID == item.id
+        let isPressed = store.pressedItemID == item.id
+        let isLaunching = store.launchingItemID == item.id
 
-    private var tile: some View {
         VStack(spacing: 5) {
-            // A plain Button consumes the press before macOS can start an icon drag.
-            DeckArtwork(item: item, size: iconSize, accent: accent)
+            artwork
                 .frame(width: iconSize, height: iconSize)
-                .opacity(mergePreview == nil ? 1 : 0)
-                .overlay {
-                    if let apps = mergePreview {
-                        FolderThumbnail(apps: apps, size: iconSize, accent: accent)
-                            .transition(.scale.combined(with: .opacity))
-                            .allowsHitTesting(false)
+                .scaleEffect(isLaunching ? 0.90 : (isPressed ? 0.94 : (isMerging ? 0.94 : 1.0)))
+                .background {
+                    if isMerging {
+                        FolderGlassSurface(radius: iconSize * 0.27)
+                            .padding(-iconSize * 0.13)
+                            .transition(.scale(scale: 0.78).combined(with: .opacity))
                     }
                 }
-                .scaleEffect(hovering == .inside ? 1.055 : 1)
-                .offset(x: hovering == .before ? 5 : (hovering == .after ? -5 : 0))
+                .animation(reduceMotion ? nil : .spring(response: 0.24, dampingFraction: 0.80), value: isMerging)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.10), value: isPressed)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: isLaunching)
+                .padding(6)
                 .contentShape(Rectangle())
-                .onTapGesture { store.activate(item) }
-                .deckDraggable(enabled: store.canArrange) {
-                    store.beginDragging(item.id)
-                    return DeckDragPayload.provider(for: item.id)
+                .onTapGesture {
+                    if !store.isPaged { store.activate(item) }
                 }
+                .padding(-6)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel(item.name)
                 .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
@@ -52,13 +53,15 @@ struct DeckTile: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .padding(.horizontal, 6)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if !store.isPaged { store.activate(item) }
+                    }
                     .offset(y: inFolder ? 8 : 0)
-                    .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
         }
-        .frame(maxWidth: .infinity)
-        .frame(height: height - 5)
+        .frame(width: tileWidth, height: height - 5)
         .background(
             isSelected ? accent.opacity(0.12) : .clear,
             in: RoundedRectangle(cornerRadius: 14)
@@ -69,47 +72,26 @@ struct DeckTile: View {
                     .allowsHitTesting(false)
             }
         }
-        .overlay(alignment: hovering == .before ? .leading : .trailing) {
-            if hovering == .before || hovering == .after {
-                Capsule()
-                    .fill(accent.opacity(0.8))
-                    .frame(width: 2, height: min(iconSize, 42))
-                    .padding(.horizontal, 4)
-                    .transition(.opacity)
-                    .allowsHitTesting(false)
-            }
-        }
-        .onDrop(
-            of: [DeckDragPayload.type],
-            delegate: DeckTileDropDelegate(
-                item: item, tileWidth: tileWidth, iconFrame: iconFrame, canMerge: !inFolder, store: store
-            )
-        )
+        .opacity(isHiddenForDrag ? 0 : 1)
+        .allowsHitTesting(!isHiddenForDrag)
         .contextMenu { contextMenu }
-        .animation(
-            reduceMotion ? nil : .snappy(duration: 0.22, extraBounce: 0.16),
-            value: hovering
-        )
     }
 
-    private var iconFrame: CGRect {
-        let labelHeight: CGFloat = store.options.showNames ? 20 : 0
-        return CGRect(
-            x: (tileWidth - iconSize) / 2,
-            y: (height - 5 - iconSize - labelHeight) / 2,
-            width: iconSize, height: iconSize
-        )
-    }
-
-    private var mergePreview: [InstalledApp]? {
-        guard hovering == .inside, case .app(let target) = item,
-              let source = store.apps.first(where: { $0.id == store.draggingItemID }) else { return nil }
-        return [target, source]
-    }
-
-    private var hovering: DeckStore.DropPosition? {
-        guard let target = store.dropTarget, target.id == item.id else { return nil }
-        return target.position
+    @ViewBuilder
+    private var artwork: some View {
+        switch item {
+        case .app(let target):
+            AppIconView(app: target)
+        case .folder(let folder, let apps):
+            let hiddenApp = store.drag.hiddenMiniFolderID == folder.id ? store.drag.hiddenMiniAppID : nil
+            FolderThumbnail(
+                apps: apps,
+                size: iconSize,
+                accent: accent,
+                folderID: inFolder ? nil : folder.id,
+                hiddenAppID: hiddenApp
+            )
+        }
     }
 
     @ViewBuilder
@@ -118,7 +100,7 @@ struct DeckTile: View {
         case .app(let app):
             Button("Open") { store.activate(item) }
             Button("Show in Finder") {
-                store.dismiss?()
+                store.dismissForLaunch?()
                 NSWorkspace.shared.activateFileViewerSelecting([app.url])
             }
             if store.hiddenIDs.contains(app.id) {
@@ -150,17 +132,6 @@ struct DeckTile: View {
                     Button("Page \(page + 1)") { store.moveToPage(item.id, page: page) }
                 }
             }
-        }
-    }
-}
-
-private extension View {
-    @ViewBuilder
-    func deckDraggable(enabled: Bool, provider: @escaping () -> NSItemProvider) -> some View {
-        if enabled {
-            onDrag(provider)
-        } else {
-            self
         }
     }
 }

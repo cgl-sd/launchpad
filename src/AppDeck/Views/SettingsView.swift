@@ -256,22 +256,15 @@ struct SettingsView: View {
                 HStack(spacing: 26) {
                     Text("显示模式")
                     Spacer(minLength: 6)
-                    DisplayModeChoice(mode: .fullScreen, selected: store.options.display, accent: accent) {
-                        store.options.display = .fullScreen
+                    DisplayModeChoice(mode: .withDock, selected: store.options.dockDisplayMode, accent: accent) {
+                        store.options.dockDisplayMode = .withDock
                     }
-                    DisplayModeChoice(mode: .window, selected: store.options.display, accent: accent) {
-                        store.options.display = .window
+                    DisplayModeChoice(mode: .withoutDock, selected: store.options.dockDisplayMode, accent: accent) {
+                        store.options.dockDisplayMode = .withoutDock
                     }
                 }
                 .padding(.horizontal, 12)
                 .frame(height: 94)
-                SettingsDivider()
-                SettingsRow {
-                    Text("隐藏程序坞")
-                    Spacer()
-                    Toggle("", isOn: $store.options.hideDock)
-                        .labelsHidden().toggleStyle(.switch).tint(accent)
-                }
             }
 
             SettingsBlock(title: "布局") {
@@ -311,8 +304,11 @@ struct SettingsView: View {
                             .frame(width: 32)
                     }
                     .controlSize(.small)
-                    Stepper(value: $store.options.rowOverride, in: 2...5) {
-                        Text("\(store.options.rowOverride == 0 ? 4 : store.options.rowOverride) 行")
+                    Stepper(value: Binding(
+                        get: { store.options.preferredRows ?? 5 },
+                        set: { store.options.rowOverride = $0 }
+                    ), in: 2...5) {
+                        Text("\(store.options.preferredRows ?? 5) 行")
                             .monospacedDigit()
                             .frame(width: 32)
                     }
@@ -767,36 +763,33 @@ private struct DisplayModeChoice: View {
                                 startPoint: .topLeading, endPoint: .bottomTrailing
                             )
                         )
-                    if mode == .window {
-                        RoundedRectangle(cornerRadius: 5)
-                            .fill(Color.white.opacity(0.88))
-                            .frame(width: 50, height: 29)
-                            .overlay {
-                                VStack(spacing: 4) {
-                                    ForEach(0..<2) { _ in
-                                        HStack(spacing: 4) {
-                                            ForEach(0..<5) { _ in
-                                                RoundedRectangle(cornerRadius: 1.5)
-                                                    .fill(Color(red: 0.38, green: 0.48, blue: 0.62).opacity(0.65))
-                                                    .frame(width: 6, height: 5)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                    } else {
-                        VStack(spacing: 4) {
-                            ForEach(0..<2) { _ in
-                                HStack(spacing: 4) {
-                                    ForEach(0..<6) { _ in
-                                        RoundedRectangle(cornerRadius: 1.5)
-                                            .fill(Color.white.opacity(0.72))
-                                            .frame(width: 6, height: 5)
-                                    }
+                    VStack(spacing: 4) {
+                        ForEach(0..<2) { _ in
+                            HStack(spacing: 4) {
+                                ForEach(0..<6) { _ in
+                                    RoundedRectangle(cornerRadius: 1.5)
+                                        .fill(Color.white.opacity(0.76))
+                                        .frame(width: 6, height: 5)
                                 }
                             }
                         }
+                        if mode == .withDock {
+                            Spacer(minLength: 3)
+                            RoundedRectangle(cornerRadius: 3, style: .continuous)
+                                .fill(Color.white.opacity(0.45))
+                                .overlay {
+                                    HStack(spacing: 2.5) {
+                                        ForEach(0..<5) { _ in
+                                            RoundedRectangle(cornerRadius: 1)
+                                                .fill(Color.white.opacity(0.85))
+                                                .frame(width: 4, height: 4)
+                                        }
+                                    }
+                                }
+                                .frame(width: 46, height: 7)
+                        }
                     }
+                    .padding(.vertical, mode == .withDock ? 5 : 0)
                 }
                 .frame(width: 74, height: 46)
                 .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))

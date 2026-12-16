@@ -26,6 +26,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var triggeredCorner = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if let iconURL = Bundle.main.url(forResource: "Launchpad", withExtension: "icns"),
+           let icon = NSImage(contentsOf: iconURL) {
+            NSApp.applicationIconImage = icon
+        }
         installAppMenu()
         installStatusItem()
         let hotkey = GlobalHotkey(shortcut: deck.store.options.shortcut) { [weak self] in self?.deck.toggle() }
@@ -49,7 +53,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationDidResignActive(_ notification: Notification) {
-        deck.dismiss(reactivatePrevious: false)
+        deck.dismiss(reactivatePrevious: false, animated: false)
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
@@ -57,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
-        deck.dismiss(reactivatePrevious: false)
+        deck.dismiss(reactivatePrevious: false, animated: false)
         hotkey?.unregister()
         cornerTimer?.invalidate()
     }
@@ -68,13 +72,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func presentSettings(section: SettingsSection?) {
-        deck.dismiss(reactivatePrevious: false)
+        deck.dismiss(reactivatePrevious: false, animated: false)
         settings.show(section: section)
     }
 
     private func restart() {
         let bundleURL = Bundle.main.bundleURL
-        deck.dismiss(reactivatePrevious: false)
+        deck.dismiss(reactivatePrevious: false, animated: false)
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.createsNewApplicationInstance = true
         NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration) { _, _ in

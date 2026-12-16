@@ -43,10 +43,16 @@ struct AppFolder: Identifiable, Codable, Equatable {
 struct Arrangement: Codable {
     var order: [String] = []
     var folders: [AppFolder] = []
+    // IDs at the beginning of each page after the first. Absent in older backups.
+    var pageStarts: [String]?
 
     var isValid: Bool {
         guard Set(order).count == order.count,
               Set(folders.map(\.id)).count == folders.count else { return false }
+        if let pageStarts {
+            guard Set(pageStarts).count == pageStarts.count,
+                  Set(pageStarts).isSubset(of: Set(order)) else { return false }
+        }
         let grouped = folders.flatMap(\.appIDs)
         return Set(grouped).count == grouped.count
             && Set(grouped).isDisjoint(with: order)

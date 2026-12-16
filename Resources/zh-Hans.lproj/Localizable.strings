@@ -40,6 +40,8 @@
 "Launchpad Settings" = "Launchpad 设置";
 "Full screen" = "全屏";
 "Window" = "窗口";
+"Include Dock" = "包含程序坞";
+"Hide Dock" = "不含程序坞";
 "Pages" = "分页";
 "Scroll" = "滚动";
 "Custom order" = "自定义顺序";

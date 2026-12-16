@@ -4,15 +4,21 @@ struct DeckGrid: View {
     let store: DeckStore
     let metrics: DeckGridMetrics
     let accent: Color
-    var folder = false
+    var pageInset: CGFloat = 0
+    var folderItems: [DeckItem]?
+    var folderTrayFrame: CGRect = .zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private var isActive: Bool { folder || !store.isBrowsingFolder }
+    private var folder: Bool { folderItems != nil }
+    private var isActive: Bool { folder == store.isBrowsingFolder }
 
     var body: some View {
-        let items = isActive ? store.items : store.homeItems
+        let items = folderItems ?? (isActive ? store.items : store.homeItems)
         let isPaged = folder || store.options.browsing == .pages
-        let count = isPaged ? store.pageCount(for: items.count, capacity: metrics.capacity) : 1
+        let ranges = store.pageRanges(
+            for: items, capacity: metrics.capacity, home: !folder && !store.isSearching
+        )
+        let count = isPaged ? ranges.count + (store.pendingPage && !folder ? 1 : 0) : 1
         let requested = folder ? store.folderPage : (store.isSearching ? store.searchPage : store.page)
         let page = min(max(0, requested), count - 1)
 
@@ -20,24 +26,20 @@ struct DeckGrid: View {
             if items.isEmpty {
                 empty
             } else if isPaged {
-                pagedGrid(items, page: page, count: count)
+                pagedGrid(items, ranges: ranges, page: page, count: count)
             } else {
                 scrollingGrid(items)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        // Only presses that miss the icon should be eligible to turn the page.
+        // Report exact grid coordinates in "deckRoot" for hit testing and settle animations.
         .background {
             GeometryReader { geometry in
+                let frame = geometry.frame(in: .named("deckRoot"))
                 Color.clear
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        if !folder, isActive, store.options.clickOutsideToClose { store.dismiss?() }
-                    }
-                    .gesture(
-                        pageDragGesture(in: geometry.size.width),
-                        including: isActive && isPaged && count > 1 ? .all : .subviews
-                    )
+                    .onAppear { recordGeometry(frame) }
+                    .onChange(of: frame) { _, updated in recordGeometry(updated) }
+                    .onChange(of: metrics) { _, _ in recordGeometry(frame) }
             }
         }
         .onChange(of: metrics, initial: true) { _, value in
@@ -48,6 +50,20 @@ struct DeckGrid: View {
                 store.homeColumns = value.columns
                 store.homeCapacity = value.capacity
             }
+        }
+    }
+
+    private func recordGeometry(_ frame: CGRect) {
+        guard frame.width > 1, frame.height > 1 else { return }
+        if folder {
+            store.drag.folderGridFrame = frame
+            store.drag.folderMetrics = metrics
+            if folderTrayFrame.width > 0 {
+                store.drag.folderTrayFrame = folderTrayFrame
+            }
+        } else {
+            store.drag.homeGridFrame = frame
+            store.drag.homeMetrics = metrics
         }
     }
 
@@ -71,56 +87,67 @@ struct DeckGrid: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func pageDragGesture(in width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 10)
-            .onChanged { value in
-                guard !store.isRenamingFolder, store.draggingItemID == nil else { return }
-                let dx = value.translation.width
-                guard abs(dx) >= abs(value.translation.height) * 0.65 else { return }
-                let raw = dx / max(300, width * 0.70)
-                let atEdge = (dx > 0 && store.currentPage == 0)
-                    || (dx < 0 && store.currentPage == store.pageCount - 1)
-                store.swipeOffset = atEdge
-                    ? min(max(raw * 0.32, -0.11), 0.11)
-                    : min(max(raw, -0.96), 0.96)
-            }
-            .onEnded { value in
-                guard !store.isRenamingFolder, store.draggingItemID == nil else {
-                    store.swipeOffset = 0
-                    return
-                }
-                let dx = value.translation.width
-                let predicted = value.predictedEndTranslation.width
-                let horizontal = abs(dx) >= abs(value.translation.height) * 0.65
-                    || abs(predicted) >= abs(value.predictedEndTranslation.height) * 0.65
-                let page = store.currentPage
-                let atEdge = (dx > 0 && page == 0) || (dx < 0 && page == store.pageCount - 1)
-                let reachedDistance = abs(dx) >= max(46, width * 0.12)
-                let projected = abs(predicted) >= max(110, width * 0.24)
-                let flick = (dx < 0 && predicted < -90) || (dx > 0 && predicted > 90)
-                let advance = horizontal && !atEdge && (reachedDistance || projected || flick)
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.28, extraBounce: 0)) {
-                    if advance { store.setPage(page + (dx < 0 ? 1 : -1)) }
-                    store.swipeOffset = 0
-                }
-            }
-    }
-
-    private func pagedGrid(_ items: [DeckItem], page: Int, count: Int) -> some View {
-        DeckPager(
-            requestedPage: page, pageCount: count, drag: isActive ? store.swipeOffset : 0,
-            turnOffset: store.pageTurnOffset, active: isActive
-        ) { index in
-            let start = min(index * metrics.capacity, items.count)
-            let end = min(start + metrics.capacity, items.count)
-            tiles(items[start..<end])
+    private func pagedGrid(
+        _ items: [DeckItem], ranges: [Range<Int>], page: Int, count: Int
+    ) -> some View {
+        let retained: Int? = if isActive {
+            store.drag.isActive && store.drag.inFolder == folder
+                ? store.drag.originPage
+                : store.dragOriginPage
+        } else {
+            nil
         }
+
+        return DeckPager(
+            requestedPage: page,
+            pageCount: count,
+            swipe: store.swipe,
+            active: isActive,
+            retainedPage: retained
+        ) { index in
+            if ranges.indices.contains(index) {
+                DeckPageCanvas(
+                    items: items[ranges[index]],
+                    pageIndex: index,
+                    metrics: metrics,
+                    pageInset: pageInset,
+                    folder: folder,
+                    isActive: isActive,
+                    accent: accent,
+                    store: store
+                )
+                .padding(.horizontal, pageInset)
+            } else {
+                Color.clear.allowsHitTesting(false)
+            }
+        }
+        .padding(.horizontal, -pageInset)
     }
 
     private func scrollingGrid(_ items: [DeckItem]) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
-                tiles(items[...])
+                LazyVGrid(
+                    columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: metrics.columns),
+                    spacing: 0
+                ) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { offset, item in
+                        DeckTile(
+                            item: item,
+                            pageIndex: 0,
+                            slotIndex: offset,
+                            height: metrics.rowHeight,
+                            iconSize: metrics.iconSize,
+                            tileWidth: metrics.tileWidth,
+                            inFolder: folder,
+                            isSelected: isActive && (store.selectedIndex == offset
+                                || (store.isSearching && store.selectedIndex == nil && offset == 0)),
+                            accent: accent,
+                            store: store
+                        )
+                        .id(item.id)
+                    }
+                }
             }
             .onChange(of: store.selectedIndex) { _, selection in
                 guard isActive, let selection, items.indices.contains(selection) else { return }
@@ -130,29 +157,79 @@ struct DeckGrid: View {
             }
         }
     }
+}
 
-    private func tiles(_ items: ArraySlice<DeckItem>) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: metrics.columns), spacing: 0) {
-            ForEach(Array(items.enumerated()), id: \.element.id) { offset, item in
-                let index = items.startIndex + offset
+/// Separate subview for each page's explicit 2D tile canvas so horizontal swipe
+/// transform updates in `DeckPager` do not re-evaluate tile layouts.
+private struct DeckPageCanvas: View {
+    let items: ArraySlice<DeckItem>
+    let pageIndex: Int
+    let metrics: DeckGridMetrics
+    let pageInset: CGFloat
+    let folder: Bool
+    let isActive: Bool
+    let accent: Color
+    let store: DeckStore
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let layout = folder
+            ? store.drag.folderVisualLayout(for: items)
+            : store.drag.homeVisualLayout(for: items, pageIndex: pageIndex, capacity: metrics.capacity)
+        let tileHeight = metrics.rowHeight - 5
+        let gridWidth = CGFloat(metrics.columns) * metrics.tileWidth
+        let gridHeight = CGFloat(metrics.rows) * metrics.rowHeight
+
+        ZStack(alignment: .topLeading) {
+            ForEach(layout, id: \.item.tileIdentity) { entry in
+                let globalIndex = items.startIndex + entry.slot
+                let col = entry.slot % max(1, metrics.columns)
+                let row = entry.slot / max(1, metrics.columns)
+                let rawX: CGFloat = entry.overflow
+                    ? gridWidth + pageInset + metrics.tileWidth / 2
+                    : CGFloat(col) * metrics.tileWidth + metrics.tileWidth / 2
+                let rawY: CGFloat = entry.overflow
+                    ? CGFloat(max(0, metrics.rows - 1)) * metrics.rowHeight + tileHeight / 2
+                    : CGFloat(row) * metrics.rowHeight + tileHeight / 2
+                // Snap tile centers to half-point (exact 2x Retina pixel) boundaries for crisp edges.
+                let centerX = (rawX * 2).rounded() / 2
+                let centerY = (rawY * 2).rounded() / 2
+
                 DeckTile(
-                    item: item,
+                    item: entry.item,
+                    pageIndex: pageIndex,
+                    slotIndex: entry.slot,
                     height: metrics.rowHeight,
                     iconSize: metrics.iconSize,
                     tileWidth: metrics.tileWidth,
                     inFolder: folder,
-                    isSelected: isActive && (store.selectedIndex == index
-                        || (store.isSearching && store.selectedIndex == nil && index == 0)),
+                    isSelected: isActive && !store.drag.isActive && (store.selectedIndex == globalIndex
+                        || (store.isSearching && store.selectedIndex == nil && globalIndex == 0)),
                     accent: accent,
                     store: store
                 )
-                .transition(reduceMotion ? .identity : .scale(scale: 0.70).combined(with: .opacity))
+                .position(x: centerX, y: centerY)
+                .opacity(entry.overflow ? 0.55 : 1)
+                .animation(
+                    reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84),
+                    value: entry.slot
+                )
+                .animation(
+                    reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84),
+                    value: entry.overflow
+                )
             }
         }
-        .animation(
-            reduceMotion ? nil : .snappy(duration: 0.34, extraBounce: 0.12),
-            value: items.map(\.id)
-        )
+        .frame(width: gridWidth, height: gridHeight, alignment: .topLeading)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+}
+
+private extension DeckItem {
+    // Keep the target view alive when an app becomes the first miniature of a folder.
+    var tileIdentity: String {
+        if case .folder(let folder, _) = self { return folder.appIDs.first ?? id }
+        return id
     }
 }
 
@@ -160,35 +237,41 @@ struct DeckPagination: View {
     let store: DeckStore
 
     var body: some View {
-        if store.pageCount > 1 {
-            let page = store.currentPage
-            if store.pageCount <= 15 {
-                HStack(spacing: 0) {
-                    ForEach(0..<store.pageCount, id: \.self) { index in
-                        Button { store.setPage(index) } label: {
-                            Circle()
-                                .fill(.white.opacity(index == page ? 0.94 : 0.35))
-                                .frame(width: 8, height: 8)
-                                .frame(width: 20, height: 32)
-                                .contentShape(Rectangle())
+        Group {
+            if store.pageCount > 1 {
+                let page = store.currentPage
+                if store.pageCount <= 15 {
+                    HStack(spacing: 0) {
+                        ForEach(0..<store.pageCount, id: \.self) { index in
+                            Button { store.setPage(index) } label: {
+                                Circle()
+                                    .fill(.white.opacity(index == page ? 0.94 : 0.35))
+                                    .frame(width: 8, height: 8)
+                                    .frame(width: 20, height: 32)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(Text("Page \(index + 1)"))
+                            .accessibilityAddTraits(index == page ? .isSelected : [])
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(Text("Page \(index + 1)"))
-                        .accessibilityAddTraits(index == page ? .isSelected : [])
-                        .onDrop(
-                            of: [DeckDragPayload.type],
-                            delegate: DeckPageDropDelegate(page: index, store: store)
-                        )
+                    }
+                } else {
+                    HStack(spacing: 12) {
+                        pageButton(-1, page: page)
+                        Text("Page \(page + 1) of \(store.pageCount)")
+                            .font(.system(size: 12, weight: .medium, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                        pageButton(1, page: page)
                     }
                 }
-            } else {
-                HStack(spacing: 12) {
-                    pageButton(-1, page: page)
-                    Text("Page \(page + 1) of \(store.pageCount)")
-                        .font(.system(size: 12, weight: .medium, design: .monospaced))
-                        .foregroundStyle(.secondary)
-                    pageButton(1, page: page)
-                }
+            }
+        }
+        .background {
+            GeometryReader { geometry in
+                let frame = geometry.frame(in: .named("deckRoot"))
+                Color.clear
+                    .onAppear { store.paginationFrame = frame }
+                    .onChange(of: frame) { _, updated in store.paginationFrame = updated }
             }
         }
     }
@@ -206,9 +289,5 @@ struct DeckPagination: View {
         .opacity(enabled ? 1 : 0.35)
         .disabled(!enabled)
         .accessibilityLabel(offset < 0 ? Text("Previous page") : Text("Next page"))
-        .onDrop(
-            of: [DeckDragPayload.type],
-            delegate: DeckPageDropDelegate(page: destination, store: store)
-        )
     }
 }

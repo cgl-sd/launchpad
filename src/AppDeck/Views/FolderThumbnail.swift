@@ -1,5 +1,13 @@
 import SwiftUI
 
+struct DeckFolderFramesKey: PreferenceKey {
+    static var defaultValue: [String: CGRect] { [:] }
+
+    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
+        value.merge(nextValue(), uniquingKeysWith: { _, newer in newer })
+    }
+}
+
 struct DeckArtwork: View {
     let item: DeckItem
     let size: CGFloat
@@ -38,7 +46,27 @@ struct FolderThumbnail: View {
     let apps: [InstalledApp]
     let size: CGFloat
     let accent: Color
+    var folderID: String?
+    var hiddenAppID: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    /// Exact miniature icon rectangle inside `container` for 3x3 index `0..<9`.
+    static func miniatureRect(at index: Int, in container: CGRect) -> CGRect {
+        let size = container.width
+        let mini = size * 0.222
+        let spacing = size * 0.03165
+        let gridSide = 3 * mini + 2 * spacing
+        let originX = container.midX - gridSide / 2
+        let originY = container.midY - gridSide / 2
+        let col = CGFloat(index % 3)
+        let row = CGFloat(index / 3)
+        return CGRect(
+            x: originX + col * (mini + spacing),
+            y: originY + row * (mini + spacing),
+            width: mini,
+            height: mini
+        )
+    }
 
     var body: some View {
         let miniature = size * 0.222
@@ -57,8 +85,10 @@ struct FolderThumbnail: View {
                                     let index = row * 3 + column
                                     Group {
                                         if index < preview.count {
-                                            AppIconView(app: preview[index], miniature: true)
-                                                .id(preview[index].id)
+                                            let app = preview[index]
+                                            AppIconView(app: app, miniature: true)
+                                                .opacity(hiddenAppID == app.id ? 0 : 1)
+                                                .id(app.id)
                                                 .transition(
                                                     reduceMotion ? .identity
                                                         : .scale(scale: 0.68).combined(with: .opacity)
@@ -74,8 +104,18 @@ struct FolderThumbnail: View {
                     }
                 }
             }
+            .background {
+                if let folderID {
+                    GeometryReader { geometry in
+                        Color.clear.preference(
+                            key: DeckFolderFramesKey.self,
+                            value: [folderID: geometry.frame(in: .named("deckRoot"))]
+                        )
+                    }
+                }
+            }
             .animation(
-                reduceMotion ? nil : .snappy(duration: 0.30, extraBounce: 0.12),
+                reduceMotion ? nil : .snappy(duration: 0.28, extraBounce: 0.10),
                 value: apps.map(\.id)
             )
     }

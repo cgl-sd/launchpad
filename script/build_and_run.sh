@@ -27,15 +27,25 @@ if ! /usr/bin/xcrun --find swift >/dev/null 2>&1; then
     fi
 fi
 
-"${swift_command[@]}" build --disable-sandbox -c release
-binary_dir="$("${swift_command[@]}" build --disable-sandbox -c release --show-bin-path)"
+build_args=(build --disable-sandbox -c release)
+# Standalone Command Line Tools 27 can ship without the SwiftUI @State macro
+# plugin. Prefer their bundled macOS 26 SDK in that configuration only.
+sdk_path="$(/usr/bin/xcrun --sdk macosx --show-sdk-path)"
+sdk_dir="$(dirname "$sdk_path")"
+if [[ "$sdk_dir" == */CommandLineTools/SDKs && -d "$sdk_dir/MacOSX26.sdk" &&
+      ! -f "$sdk_dir/../usr/lib/swift/host/plugins/libSwiftUIMacros.dylib" &&
+      "$(/usr/bin/xcrun --sdk macosx --show-sdk-version)" == 27.* ]]; then
+    build_args+=(--build-system native --sdk "$sdk_dir/MacOSX26.sdk")
+fi
+"${swift_command[@]}" "${build_args[@]}"
+binary_dir="$("${swift_command[@]}" "${build_args[@]}" --show-bin-path)"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 install -m 755 "$binary_dir/AppDeck" "$executable"
-rm -f "$app/Contents/MacOS/AppDeck"
+rm -f "$app/Contents/MacOS/AppDeck" "$app/Contents/Resources/AppDeck.icns"
 cp Resources/Info.plist "$app/Contents/Info.plist"
 cp -R Resources/zh-Hans.lproj "$app/Contents/Resources/"
 
-icon="$build_cache/AppDeck.icns"
+icon="$build_cache/Launchpad.icns"
 if [[ ! -f "$icon" || src/Tools/MakeIcon.swift -nt "$icon" ]]; then
     "${swift_command[@]}" -module-cache-path "$CLANG_MODULE_CACHE_PATH" src/Tools/MakeIcon.swift "$build_cache/Icon.png"
     for size in 16 32 128 256 512; do
@@ -44,7 +54,7 @@ if [[ ! -f "$icon" || src/Tools/MakeIcon.swift -nt "$icon" ]]; then
     done
     /usr/bin/iconutil --convert icns --output "$icon" "$iconset"
 fi
-cp "$icon" "$app/Contents/Resources/AppDeck.icns"
+cp "$icon" "$app/Contents/Resources/Launchpad.icns"
 codesign --force --sign - "$app"
 
 if [[ "$mode" == --build-only ]]; then

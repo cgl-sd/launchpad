@@ -1,12 +1,20 @@
 import Foundation
 
 enum DisplayMode: String, CaseIterable, Identifiable, Codable {
-    case fullScreen, window
+    case withDock, withoutDock
     var id: Self { self }
     var title: String {
         switch self {
-        case .fullScreen: String(localized: "Full screen")
-        case .window: String(localized: "Window")
+        case .withDock: String(localized: "Include Dock")
+        case .withoutDock: String(localized: "Hide Dock")
+        }
+    }
+
+    init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        switch raw {
+        case "withoutDock": self = .withoutDock
+        default: self = .withDock
         }
     }
 }
@@ -104,7 +112,7 @@ enum HotCorner: String, CaseIterable, Identifiable, Codable {
 }
 
 struct DeckOptions: Codable {
-    var display = DisplayMode.fullScreen
+    var display = DisplayMode.withDock
     var browsing = BrowsingMode.pages
     var density = DeckDensity.comfortable
     var sort = DeckSort.manual
@@ -143,8 +151,16 @@ struct DeckOptions: Codable {
     }
 
     var hideDock: Bool {
-        get { hidesDock ?? false }
-        set { hidesDock = newValue }
+        get { hidesDock ?? (display == .withoutDock) }
+        set {
+            hidesDock = newValue
+            display = newValue ? .withoutDock : .withDock
+        }
+    }
+
+    var dockDisplayMode: DisplayMode {
+        get { hideDock ? .withoutDock : .withDock }
+        set { hideDock = (newValue == .withoutDock) }
     }
 
     var useDesktopWallpaper: Bool {

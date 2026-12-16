@@ -18,10 +18,10 @@ struct DeckGridMetrics: Equatable {
         let availableColumns = Int(
             (size.width + 0.5) / max(1, preferredColumns == 0 ? columnWidth : iconSize + 18)
         )
-        let targetRowHeight = preferredRowHeight ?? (iconSize + 37)
+        let targetRowHeight = folder ? iconSize + 37 : iconSize + 32
         let availableRows = Int(size.height / max(1, targetRowHeight))
         let columnsLimit = preferredColumns == 0 ? (folder ? 6 : 9) : min(9, preferredColumns)
-        let rowsLimit = preferredRows == 0 ? 4 : min(5, preferredRows)
+        let rowsLimit = preferredRows == 0 ? (folder ? 4 : 5) : min(5, preferredRows)
         let resolvedColumns = max(1, min(columnsLimit, availableColumns))
         let resolvedRows = max(1, min(rowsLimit, availableRows))
         columns = resolvedColumns

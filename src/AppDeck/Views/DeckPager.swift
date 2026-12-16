@@ -1,120 +1,143 @@
 import SwiftUI
 
+/// Continuous horizontal page track with 1:1 rubber-band tracking and
+/// velocity-preserving critically damped spring settling. Reads `DeckSwipeState`
+/// locally so 120Hz swipe deltas only update GPU translation offsets.
 struct DeckPager<Page: View>: View {
     let requestedPage: Int
     let pageCount: Int
-    let drag: CGFloat
-    let turnOffset: CGFloat
+    let swipe: DeckSwipeState
     let active: Bool
+    let retainedPage: Int?
     @ViewBuilder let content: (Int) -> Page
 
-    @State private var displayedPage: Int?
-    @State private var destination: Int?
-    @State private var position: CGFloat = 0
-    @State private var revision = 0
-    @State private var returningNeighbor: Int?
-    @State private var returnTask: Task<Void, Never>?
+    @State private var trackPosition: CGFloat = 0
+    @State private var isSettling = false
+    @State private var traversedRange: ClosedRange<Int>?
+    @State private var settleTask: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        GeometryReader { geometry in
-            let anchor = (active ? displayedPage : nil).flatMap(validPage) ?? requestedPage
-            let dragOffset = active && !reduceMotion ? drag : 0
-            let other = active
-                ? (destination.flatMap(validPage) ?? neighbor(of: anchor, drag: dragOffset) ?? returningNeighbor.flatMap(validPage))
-                : nil
-            let offset = destination == nil ? dragOffset : position
+        let safePage = clamped(requestedPage)
+        let swiping = active && swipe.isSwiping && !reduceMotion
+        let drag = swiping ? swipe.offset : 0
 
-            let pages = [anchor] + (other.map { $0 == anchor ? [] : [$0] } ?? [])
+        GeometryReader { geometry in
+            let livePosition: CGFloat = swiping
+                ? (CGFloat(safePage) - drag)
+                : trackPosition
+            let visible = visiblePages(around: safePage, position: livePosition, swiping: swiping)
+            let pages = mountedPages(visible: visible)
+
             ZStack(alignment: .topLeading) {
                 ForEach(pages, id: \.self) { page in
-                    let side: CGFloat = page == anchor ? 0 : (page > anchor ? 1 : -1)
+                    let isVisible = visible.contains(page)
                     content(page)
+                        .opacity(isVisible ? 1 : 0)
                         .frame(width: geometry.size.width, height: geometry.size.height, alignment: .top)
-                        .offset(x: (side + offset) * geometry.size.width)
-                        .allowsHitTesting(page == requestedPage && destination == nil)
-                        .accessibilityHidden(page != requestedPage)
+                        .offset(x: (CGFloat(page) - livePosition) * geometry.size.width)
+                        .allowsHitTesting(page == safePage && !swiping)
+                        .accessibilityHidden(page != safePage)
                 }
             }
-            .clipped()
         }
-        .onAppear { displayedPage = requestedPage }
-        .onChange(of: requestedPage) { oldPage, newPage in shift(from: oldPage, to: newPage) }
-        .onChange(of: drag) { oldDrag, newDrag in
-            if newDrag == 0 && active && !reduceMotion && destination == nil && displayedPage == requestedPage {
-                retainNeighbor(from: oldDrag)
-            } else if newDrag != 0 {
-                clearReturningNeighbor()
+        .onAppear {
+            snap(to: requestedPage)
+        }
+        .onChange(of: drag) { _, newDrag in
+            guard active, swipe.isSwiping, !reduceMotion else { return }
+            settleTask?.cancel()
+            settleTask = nil
+            isSettling = false
+            withTransaction(Transaction(animation: nil)) {
+                trackPosition = CGFloat(clamped(requestedPage)) - newDrag
             }
+        }
+        .onChange(of: requestedPage) { _, newPage in
+            animate(to: newPage)
+        }
+        .onChange(of: swipe.cancelToken) { _, _ in
+            animate(to: requestedPage)
         }
         .onChange(of: active) { _, enabled in
-            if !enabled { settle(at: requestedPage) }
+            if !enabled { snap(to: requestedPage) }
         }
         .onChange(of: pageCount) { _, _ in
-            if validPage(displayedPage ?? requestedPage) == nil { settle(at: requestedPage) }
-        }
-        .onDisappear { clearReturningNeighbor() }
-    }
-
-    private func validPage(_ page: Int) -> Int? {
-        (0..<pageCount).contains(page) ? page : nil
-    }
-
-    private func neighbor(of page: Int, drag: CGFloat) -> Int? {
-        guard abs(drag) > 0.001 else { return nil }
-        return validPage(page + (drag < 0 ? 1 : -1))
-    }
-
-    private func shift(from oldPage: Int, to newPage: Int) {
-        clearReturningNeighbor()
-        let from = destination ?? displayedPage ?? oldPage
-        guard active, !reduceMotion, from != newPage, validPage(from) != nil else {
-            settle(at: newPage)
-            return
-        }
-
-        revision += 1
-        let request = revision
-        let end: CGFloat = newPage > from ? -1 : 1
-        withTransaction(Transaction(animation: nil)) {
-            displayedPage = from
-            destination = newPage
-            position = turnOffset
-        }
-        Task { @MainActor in
-            await Task.yield()
-            guard revision == request else { return }
-            withAnimation(.snappy(duration: 0.28, extraBounce: 0)) {
-                position = end
-            } completion: {
-                if revision == request { settle(at: newPage) }
+            let safe = clamped(requestedPage)
+            if !swipe.isSwiping && !isSettling && abs(trackPosition - CGFloat(safe)) > 0.001 {
+                snap(to: safe)
             }
         }
+        .onDisappear {
+            settleTask?.cancel()
+            settleTask = nil
+        }
     }
 
-    private func settle(at page: Int) {
-        revision += 1
-        clearReturningNeighbor()
+    private func clamped(_ page: Int) -> Int {
+        min(max(0, page), max(0, pageCount - 1))
+    }
+
+    private func visiblePages(around page: Int, position: CGFloat, swiping: Bool) -> [Int] {
+        guard pageCount > 0 else { return [] }
+        guard active && (swiping || isSettling || abs(position - CGFloat(page)) > 0.001) else {
+            return [page]
+        }
+        let low = max(0, min(page - 1, Int(floor(position))))
+        let high = min(pageCount - 1, max(page + 1, Int(ceil(position))))
+        var lower = low
+        var upper = high
+        if let traversedRange {
+            lower = max(0, min(lower, traversedRange.lowerBound))
+            upper = min(pageCount - 1, max(upper, traversedRange.upperBound))
+        }
+        guard lower <= upper else { return [page] }
+        return Array(lower...upper)
+    }
+
+    private func mountedPages(visible: [Int]) -> [Int] {
+        guard let retainedPage, (0..<pageCount).contains(retainedPage), !visible.contains(retainedPage) else {
+            return visible
+        }
+        return visible + [retainedPage]
+    }
+
+    private func animate(to target: Int) {
+        let safeTarget = clamped(target)
+        guard active, !reduceMotion else {
+            snap(to: safeTarget)
+            return
+        }
+        settleTask?.cancel()
+        let currentLow = clamped(Int(floor(trackPosition)))
+        let currentHigh = clamped(Int(ceil(trackPosition)))
+        traversedRange = min(currentLow, safeTarget)...max(currentHigh, safeTarget)
+        isSettling = true
+
+        let velocity = min(max(swipe.releaseVelocity, -7), 7)
+        let spring = Animation.interpolatingSpring(
+            mass: 1.0, stiffness: 320, damping: 35.8, initialVelocity: velocity
+        )
+        withAnimation(spring) {
+            trackPosition = CGFloat(safeTarget)
+        }
+
+        settleTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(420))
+            guard !Task.isCancelled else { return }
+            isSettling = false
+            traversedRange = nil
+            settleTask = nil
+        }
+    }
+
+    private func snap(to target: Int) {
+        settleTask?.cancel()
+        settleTask = nil
+        isSettling = false
+        traversedRange = nil
         withTransaction(Transaction(animation: nil)) {
-            displayedPage = page
-            destination = nil
-            position = 0
+            trackPosition = CGFloat(clamped(target))
         }
-    }
-
-    private func retainNeighbor(from oldDrag: CGFloat) {
-        guard let page = neighbor(of: requestedPage, drag: oldDrag) else { return }
-        clearReturningNeighbor()
-        returningNeighbor = page
-        returnTask = Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(310))
-            if !Task.isCancelled { returningNeighbor = nil }
-        }
-    }
-
-    private func clearReturningNeighbor() {
-        returnTask?.cancel()
-        returnTask = nil
-        returningNeighbor = nil
     }
 }

@@ -1,5 +1,6 @@
 import AppKit
 import ImageIO
+import SwiftUI
 
 enum AppCatalog {
     static func scan(extraFolders: [URL] = []) -> [InstalledApp] {
@@ -75,54 +76,81 @@ enum AppIcons {
     private static let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
     private static let cache: NSCache<NSString, CGImage> = {
         let cache = NSCache<NSString, CGImage>()
-        cache.totalCostLimit = 4 * 1024 * 1024
-        cache.countLimit = 120
+        cache.totalCostLimit = 18 * 1024 * 1024
+        cache.countLimit = 180
         return cache
     }()
 
     static func image(for app: InstalledApp, miniature: Bool) -> CGImage? {
-        let pixels = miniature ? 48 : 160
-        let key = "\(pixels):\(app.url.path)" as NSString
+        // Decode at >= 256 px so cropping transparent icon margins never drops below
+        // 2x Retina display resolution (158-192 px), then resample cleanly once.
+        let targetPixels = miniature ? 64 : 192
+        let decodePixels = miniature ? 128 : 256
+        let key = "\(targetPixels):\(app.url.path)" as NSString
         if let image = cache.object(forKey: key) { return image }
 
         return autoreleasepool {
-            if let url = app.iconURL,
-               let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary),
-               let image = CGImageSourceCreateThumbnailAtIndex(source, representation(in: source, pixels: pixels), [
-                   kCGImageSourceCreateThumbnailFromImageAlways: true,
-                   kCGImageSourceShouldCacheImmediately: true,
-                   kCGImageSourceThumbnailMaxPixelSize: pixels
-               ] as CFDictionary), let image = normalized(image) {
-                cache.setObject(image, forKey: key, cost: image.bytesPerRow * image.height)
-                return image
-            }
-            let source = NSWorkspace.shared.icon(forFile: app.url.path)
-            var bounds = CGRect(x: 0, y: 0, width: pixels, height: pixels)
-            guard let original = source.cgImage(forProposedRect: &bounds, context: nil, hints: nil),
-                  let context = CGContext(data: nil, width: pixels, height: pixels,
-                                          bitsPerComponent: 8, bytesPerRow: pixels * 4,
-                                          space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
+            guard let raw = loadHighResIcon(for: app, pixels: decodePixels),
+                  let cropped = normalized(raw),
+                  let finalImage = resample(cropped, maxPixels: targetPixels) else {
                 return nil
             }
-            context.interpolationQuality = .high
-            context.draw(original, in: CGRect(x: 0, y: 0, width: pixels, height: pixels))
-            guard let raw = context.makeImage(), let bitmap = normalized(raw) else { return nil }
-            cache.setObject(bitmap, forKey: key, cost: bitmap.bytesPerRow * bitmap.height)
-            return bitmap
+            cache.setObject(finalImage, forKey: key, cost: finalImage.bytesPerRow * finalImage.height)
+            return finalImage
         }
     }
 
+    private static func loadHighResIcon(for app: InstalledApp, pixels: Int) -> CGImage? {
+        if let url = app.iconURL,
+           let source = CGImageSourceCreateWithURL(url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary) {
+            let index = representation(in: source, pixels: pixels)
+            if let direct = CGImageSourceCreateImageAtIndex(source, index, [
+                kCGImageSourceShouldCache: false
+            ] as CFDictionary) {
+                return direct
+            }
+        }
+        let icon = NSWorkspace.shared.icon(forFile: app.url.path)
+        var proposed = CGRect(x: 0, y: 0, width: pixels, height: pixels)
+        let hints: [NSImageRep.HintKey: Any] = [
+            .ctm: NSAffineTransform()
+        ]
+        if let cg = icon.cgImage(forProposedRect: &proposed, context: nil, hints: hints) {
+            return cg
+        }
+        return nil
+    }
+
+    private static func resample(_ image: CGImage, maxPixels: Int) -> CGImage? {
+        let maxDim = max(image.width, image.height)
+        guard maxDim > 0 else { return nil }
+        let scale = CGFloat(maxPixels) / CGFloat(maxDim)
+        // Avoid pointless upscaling if a legacy app only ships a smaller bitmap.
+        let width = scale < 1 ? max(1, Int((CGFloat(image.width) * scale).rounded())) : image.width
+        let height = scale < 1 ? max(1, Int((CGFloat(image.height) * scale).rounded())) : image.height
+        if width == image.width && height == image.height { return image }
+        guard let context = CGContext(
+            data: nil, width: width, height: height,
+            bitsPerComponent: 8, bytesPerRow: width * 4,
+            space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return image }
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        return context.makeImage() ?? image
+    }
+
     static func normalized(_ image: CGImage) -> CGImage? {
-        let side = 32
+        let side = 64
         guard let sample = CGContext(data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
                                      space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
               let data = sample.data else { return image }
+        sample.interpolationQuality = .medium
         sample.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
         let rgba = data.assumingMemoryBound(to: UInt8.self)
         func alpha(_ x: Int, _ y: Int) -> UInt8 { rgba[(y * side + x) * 4 + 3] }
         var minX = side, minY = side, maxX = -1, maxY = -1
         for y in 0..<side {
-            for x in 0..<side where alpha(x, y) > 50 {
+            for x in 0..<side where alpha(x, y) > 40 {
                 minX = min(minX, x)
                 minY = min(minY, y)
                 maxX = max(maxX, x)
@@ -138,16 +166,19 @@ enum AppIcons {
             guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8,
                                           bytesPerRow: 0, space: colorSpace, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
             else { return image }
-            let radius = bounds.width * 0.23
-            context.addPath(CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil))
+            context.interpolationQuality = .high
+            let radius = bounds.width * 0.225
+            context.addPath(Path(roundedRect: bounds, cornerRadius: radius, style: .continuous).cgPath)
             context.clip()
             context.draw(image, in: bounds)
             return context.makeImage() ?? image
         }
-        let x = image.width * min(minX, corner - maxX) / side
-        let y = image.height * min(minY, corner - maxY) / side
-        let inset = min(x, y)
-        guard inset > 1 else { return image }
+        let leftInset = image.width * minX / side
+        let rightInset = image.width * (corner - maxX) / side
+        let topInset = image.height * minY / side
+        let bottomInset = image.height * (corner - maxY) / side
+        let inset = min(min(leftInset, rightInset), min(topInset, bottomInset))
+        guard inset > 2 else { return image }
         let bounds = CGRect(x: 0, y: 0, width: image.width, height: image.height).insetBy(dx: CGFloat(inset), dy: CGFloat(inset))
         return image.cropping(to: bounds) ?? image
     }

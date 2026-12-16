@@ -5,7 +5,7 @@
     <key>CFBundleDevelopmentRegion</key><string>en</string>
     <key>CFBundleDisplayName</key><string>Launchpad</string>
     <key>CFBundleExecutable</key><string>Launchpad</string>
-    <key>CFBundleIconFile</key><string>AppDeck</string>
+    <key>CFBundleIconFile</key><string>Launchpad</string>
     <key>CFBundleIdentifier</key><string>com.cgl.appdeck</string>
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>Launchpad</string>

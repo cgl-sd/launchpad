@@ -8,7 +8,9 @@ struct DeckGlassSurface: NSViewRepresentable {
         DeckMakeGlassSurface(radius)
     }
 
-    func updateNSView(_ view: NSView, context: Context) {}
+    func updateNSView(_ view: NSView, context: Context) {
+        DeckUpdateGlassRadius(view, radius)
+    }
 }
 
 struct FolderGlassSurface: View {

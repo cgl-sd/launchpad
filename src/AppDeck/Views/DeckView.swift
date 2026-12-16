@@ -2,33 +2,62 @@ import SwiftUI
 
 struct DeckView: View {
     @Bindable var store: DeckStore
-    @FocusState private var searchFocused: Bool
+    @State private var searchActive = false
+    @State private var folderFrames: [String: CGRect] = [:]
+    @State private var displayedFolder: AppFolder?
+    @State private var folderSourceRect: CGRect = .zero
+    @State private var folderProgress: CGFloat = 0
+    @State private var folderCloseTask: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private let ink = Color(red: 0.91, green: 0.94, blue: 0.98)
     private let accent = Color(red: 0.49, green: 0.92, blue: 0.84)
 
     var body: some View {
+        let presented = store.isPresented && !store.isLoading && !store.isClosing
         GeometryReader { geometry in
-            screen(size: geometry.size)
-                .overlay {
-                    if store.draggingItemID != nil && store.isPaged && store.pageCount > 1 {
-                        HStack(spacing: 0) {
-                            pageEdge(-1)
-                            Spacer()
-                            pageEdge(1)
-                        }
-                    }
+            let size = geometry.size
+            ZStack(alignment: .topLeading) {
+                screen(size: size)
+                    .scaleEffect(presented ? 1.0 : 1.09)
+                    .opacity(presented ? 1.0 : 0.0)
+
+                // Floating dragged icon layer sits above pages and open folders.
+                if store.drag.isActive, let dragged = store.drag.item {
+                    DeckFloatingDragOverlay(
+                        item: dragged,
+                        drag: store.drag,
+                        accent: accent,
+                        showNames: store.options.showNames
+                    )
                 }
+            }
+            .coordinateSpace(name: "deckRoot")
+            .onAppear { store.drag.rootSize = size }
+            .onChange(of: size) { _, newSize in store.drag.rootSize = newSize }
+            .onPreferenceChange(DeckFolderFramesKey.self) { frames in
+                folderFrames = frames
+                if let active = displayedFolder, let updated = frames[active.id], updated.width > 1 {
+                    folderSourceRect = updated
+                }
+            }
         }
-        .background { backdrop }
+        .background { DeckBackdrop(store: store, wallpaperFrame: store.wallpaperFrame) }
         .foregroundStyle(ink)
         .preferredColorScheme(.dark)
         .environment(\.colorScheme, .dark)
-        .onChange(of: store.showCount, initial: true) { _, _ in searchFocused = !store.isBrowsingFolder }
-        .onChange(of: store.openFolderID) { _, id in searchFocused = id == nil }
+        .onChange(of: store.showCount, initial: true) { _, _ in
+            searchActive = false
+        }
+        .onChange(of: store.openFolderID) { _, id in
+            if id != nil { searchActive = false }
+            handleFolderTransition(to: id)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .focusDeckSearch)) { _ in
-            if !store.isBrowsingFolder { searchFocused = true }
+            if !store.isBrowsingFolder { searchActive = true }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .blurDeckSearch)) { _ in
+            searchActive = false
         }
         .alert(
             "Couldn’t open app",
@@ -43,76 +72,108 @@ struct DeckView: View {
         }
     }
 
-    // An insertion at the outermost tile is still a reorder. Only the window
-    // margins can start a timed page turn, once per entry.
-    private func pageEdge(_ direction: Int) -> some View {
-        Color.clear
-            .frame(width: 24)
-            .contentShape(Rectangle())
-            .onDrop(
-                of: [DeckDragPayload.type],
-                delegate: DeckEdgeDropDelegate(direction: direction, store: store)
-            )
-    }
-
     private func screen(size: CGSize) -> some View {
-        launcher(size: size)
-            .allowsHitTesting(!store.isBrowsingFolder)
-            .accessibilityHidden(store.isBrowsingFolder)
-            .opacity(store.isBrowsingFolder ? 0 : 1)
-            .overlayPreferenceValue(DeckFolderAnchors.self) { anchors in
-                GeometryReader { geometry in
-                    folderOverlay(geometry: geometry, anchors: anchors)
-                }
-                .allowsHitTesting(store.isBrowsingFolder)
-            }
-            .animation(reduceMotion ? nil : .snappy(duration: 0.29, extraBounce: 0.08), value: store.openFolderID)
-    }
+        let clampedProgress = min(max(folderProgress, 0), 1)
+        let activeFolder: AppFolder? = displayedFolder.flatMap { shown in
+            store.arrangement.folders.first(where: { $0.id == shown.id }) ?? shown
+        }
 
-    private func folderOverlay(geometry: GeometryProxy, anchors: [String: Anchor<CGRect>]) -> some View {
-        ZStack {
-            if store.isBrowsingFolder, let folder = store.openFolder {
-                let size = geometry.size
-                let anchor = anchors[folder.id].map { geometry[$0] }
-                Color.black.opacity(0.10)
+        return ZStack(alignment: .topLeading) {
+            launcher(size: size)
+                .allowsHitTesting(!store.isBrowsingFolder && displayedFolder == nil)
+                .accessibilityHidden(store.isBrowsingFolder)
+                .blur(radius: reduceMotion ? 0 : 22 * clampedProgress)
+                .opacity(max(0, 1 - clampedProgress))
+
+            if let folder = activeFolder {
+                Color.black.opacity(0.12 * clampedProgress)
                     .ignoresSafeArea()
-                    .onTapGesture { store.openFolderID = nil }
-                    .onDrop(
-                        of: [DeckDragPayload.type],
-                        delegate: DeckFolderBackdropDropDelegate(store: store)
-                    )
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        if !store.drag.isActive { store.openFolderID = nil }
+                    }
                     .accessibilityHidden(true)
-                    .transition(.opacity)
-                DeckFolderView(folder: folder, store: store, accent: accent, available: size)
-                    .transition(folderTransition(from: anchor, in: size))
+
+                let fallback = CGRect(
+                    x: size.width / 2 - 40,
+                    y: size.height / 2 - 40,
+                    width: 80,
+                    height: 80
+                )
+                DeckFolderMorphLayer(
+                    folder: folder,
+                    sourceRect: folderSourceRect.width > 1 ? folderSourceRect : fallback,
+                    available: size,
+                    store: store,
+                    accent: accent,
+                    progress: folderProgress,
+                    isInteractive: store.openFolderID == folder.id
+                )
             }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func folderTransition(from source: CGRect?, in size: CGSize) -> AnyTransition {
-        guard !reduceMotion else { return .opacity }
-        guard let source, CGRect(origin: .zero, size: size).contains(CGPoint(x: source.midX, y: source.midY)) else {
-            return .scale(scale: 0.86).combined(with: .opacity)
+    private func handleFolderTransition(to id: String?) {
+        folderCloseTask?.cancel()
+        folderCloseTask = nil
+
+        if let id, let folder = store.arrangement.folders.first(where: { $0.id == id }) {
+            let captured = folderFrames[id]
+            let isAlreadyShown = displayedFolder?.id == id
+            displayedFolder = folder
+            store.morphingFolderID = id
+            if let captured, captured.width > 1 {
+                folderSourceRect = captured
+            }
+            if !isAlreadyShown {
+                withTransaction(Transaction(animation: nil)) {
+                    folderProgress = 0
+                }
+            }
+            if reduceMotion {
+                folderProgress = 1
+            } else {
+                withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+                    folderProgress = 1
+                }
+            }
+        } else if let closing = displayedFolder {
+            if let updated = folderFrames[closing.id], updated.width > 1 {
+                folderSourceRect = updated
+            }
+            if reduceMotion {
+                folderProgress = 0
+                displayedFolder = nil
+                store.morphingFolderID = nil
+            } else {
+                withAnimation(.spring(response: 0.30, dampingFraction: 0.90)) {
+                    folderProgress = 0
+                }
+                folderCloseTask = Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(340))
+                    guard !Task.isCancelled, store.openFolderID == nil else { return }
+                    displayedFolder = nil
+                    store.morphingFolderID = nil
+                    folderCloseTask = nil
+                }
+            }
+        } else {
+            folderProgress = 0
+            store.morphingFolderID = nil
         }
-        let offset = CGSize(width: source.midX - size.width / 2, height: source.midY - size.height / 2)
-        return .scale(scale: 0.19).combined(with: .offset(offset)).combined(with: .opacity)
     }
 
     private func launcher(size: CGSize) -> some View {
-        let fullscreen = store.options.display == .fullScreen
-        let sides = fullscreen
-            ? max(28, min(92, size.width * 0.062585))
-            : min(24, max(12, size.width * 0.025))
-        let top = fullscreen ? 19 : min(24, max(12, size.height * 0.025))
-        let searchGap: CGFloat = fullscreen ? 29 : 19
-        let paginationHeight: CGFloat = fullscreen ? 36 : 43
+        let sides = max(28, min(92, size.width * 0.062585))
+        let top = max(28, store.screenTopInset + 16)
+        let searchGap: CGFloat = 29
+        let paginationHeight: CGFloat = 36
         let available = CGSize(
             width: size.width - 2 * sides,
             height: size.height - top - 40 - searchGap - paginationHeight
         )
         let scale = store.options.iconScaleValue
-        // DeckTile reserves 5 pt inside each row; keep the visible row pitch at 139.15 pt.
+        // Five rows can compress their vertical spacing without shrinking the artwork.
         let desiredRowHeight = (store.options.density.iconSize + 65.15) * scale
         let metrics = DeckGridMetrics(
             size: available, iconSize: store.options.density.iconSize * scale,
@@ -122,10 +183,10 @@ struct DeckView: View {
         )
 
         return VStack(spacing: 0) {
-            DeckSearchBar(store: store, focused: $searchFocused).padding(.bottom, searchGap)
-            DeckGrid(store: store, metrics: metrics, accent: accent)
+            DeckSearchBar(store: store, active: $searchActive).padding(.bottom, searchGap)
+            DeckGrid(store: store, metrics: metrics, accent: accent, pageInset: sides)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .offset(x: fullscreen ? -1 : 0)
+                .offset(x: -1)
             Group {
                 if !store.isBrowsingFolder { DeckPagination(store: store) }
             }
@@ -133,43 +194,84 @@ struct DeckView: View {
         }
         .padding(.horizontal, sides)
         .padding(.top, top)
-        .padding(.bottom, fullscreen ? 0 : 10)
     }
+}
 
-    private var backdrop: some View {
-        ZStack {
-            if store.options.useDesktopWallpaper && !store.options.frostedBackground {
-                if let wallpaper = store.desktopWallpaper {
-                    GeometryReader { geometry in
-                        let frame = store.wallpaperFrame ?? CGRect(origin: .zero, size: geometry.size)
+private struct DeckFloatingDragOverlay: View {
+    let item: DeckItem
+    let drag: DeckDragSession
+    let accent: Color
+    let showNames: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        let size = drag.floatingSize
+        let center = drag.floatingCenter
+        let scale = drag.floatingScale
+
+        DeckArtwork(item: item, size: size, accent: accent)
+            .frame(width: size, height: size)
+            .scaleEffect(scale)
+            .shadow(
+                color: .black.opacity(drag.phase == .dragging ? 0.34 : 0.12),
+                radius: drag.phase == .dragging ? 16 : 6,
+                x: 0,
+                y: drag.phase == .dragging ? 8 : 2
+            )
+            .opacity(drag.settleOpacity)
+            .position(x: center.x, y: center.y)
+            .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.82), value: scale)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
+struct DeckBackdrop: View {
+    let store: DeckStore
+    let wallpaperFrame: CGRect?
+
+    var body: some View {
+        GeometryReader { geometry in
+            let frame = wallpaperFrame ?? CGRect(origin: .zero, size: geometry.size)
+            ZStack {
+                if store.options.useDesktopWallpaper && !store.options.frostedBackground {
+                    if let wallpaper = store.desktopWallpaper {
                         Image(decorative: wallpaper, scale: 1)
                             .resizable()
                             .scaledToFill()
                             .frame(width: frame.width, height: frame.height)
-                            .position(x: frame.midX, y: frame.midY)
                             .opacity(store.options.wallpaperOpacity)
                     }
-                    .clipped()
+                    Color.black.opacity(store.options.wallpaperDimming)
+                } else {
+                    LinearGradient(
+                        colors: [Color(red: 0.08, green: 0.14, blue: 0.22), Color(red: 0.047, green: 0.071, blue: 0.12)],
+                        startPoint: .topLeading, endPoint: .bottomTrailing
+                    )
+                    .opacity(store.options.frostedBackground ? store.options.backgroundOpacity : 1)
                 }
-                Color.black.opacity(store.options.wallpaperDimming)
-            } else {
-                LinearGradient(
-                    colors: [Color(red: 0.08, green: 0.14, blue: 0.22), Color(red: 0.047, green: 0.071, blue: 0.12)],
-                    startPoint: .topLeading, endPoint: .bottomTrailing
-                )
-                .opacity(store.options.frostedBackground ? store.options.backgroundOpacity : 1)
             }
+            .frame(width: frame.width, height: frame.height)
+            .position(x: frame.midX, y: frame.midY)
         }
+        .clipped()
+        .contentShape(Rectangle())
         .ignoresSafeArea()
         .onTapGesture(perform: closeFromBackground)
         .accessibilityHidden(true)
     }
 
     private func closeFromBackground() {
-        if store.options.clickOutsideToClose { store.dismiss?() }
+        guard !store.drag.isActive else { return }
+        if store.isBrowsingFolder {
+            store.openFolderID = nil
+        } else if store.options.clickOutsideToClose {
+            store.dismiss?()
+        }
     }
 }
 
 extension Notification.Name {
     static let focusDeckSearch = Notification.Name("AppDeck.focusDeckSearch")
+    static let blurDeckSearch = Notification.Name("AppDeck.blurDeckSearch")
 }

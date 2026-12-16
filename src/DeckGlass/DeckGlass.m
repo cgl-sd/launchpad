@@ -35,3 +35,17 @@ NSView *DeckMakeGlassSurface(CGFloat cornerRadius) {
     material.layer.masksToBounds = YES;
     return material;
 }
+
+void DeckUpdateGlassRadius(NSView *view, CGFloat cornerRadius) {
+    if ([view respondsToSelector:@selector(setCornerRadius:)]) {
+        if (fabs(view.cornerRadius - cornerRadius) > 0.05) {
+            view.cornerRadius = cornerRadius;
+        }
+        return;
+    }
+    if (view.wantsLayer && view.layer != nil) {
+        if (fabs(view.layer.cornerRadius - cornerRadius) > 0.05) {
+            view.layer.cornerRadius = cornerRadius;
+        }
+    }
+}
