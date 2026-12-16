@@ -29,7 +29,8 @@ final class DeckWindowController {
     private var previousApp: NSRunningApplication?
     private var previousPresentation: NSApplication.PresentationOptions?
     private var monitors: [Any] = []
-    private var observers: [NSObjectProtocol] = []
+    private var observers: [(NotificationCenter, NSObjectProtocol)] = []
+    private var wallpaperSources: [DispatchSourceFileSystemObject] = []
     private var pointerState: PointerInteraction = .idle
     private var wheelTravel: CGFloat = 0
     private var lastWheelTime: TimeInterval = 0
@@ -223,37 +224,57 @@ final class DeckWindowController {
         )
     }
 
-    private func updateWallpaper(for screen: NSScreen) {
+    private func updateWallpaper(for screen: NSScreen, force: Bool = false) {
         let url = store.options.useDesktopWallpaper && !store.options.frostedBackground
             ? NSWorkspace.shared.desktopImageURL(for: screen) : nil
-        guard url != wallpaperURL || (url != nil && wallpaperTask == nil) else { return }
+        guard force || url != wallpaperURL || (url != nil && wallpaperTask == nil) else { return }
+        if url != wallpaperURL { store.desktopWallpaper = nil }
         wallpaperURL = url
-        wallpaperTask?.cancel()
+        stopWallpaperUpdates()
         guard let url else {
-            wallpaperTask = nil
             store.desktopWallpaper = nil
             return
         }
+        watchWallpaperFile(url)
+        // The system replaces its preferences file atomically. Watch the
+        // directory for changes without reading the private settings format.
+        watchWallpaperFile(URL.applicationSupportDirectory.appending(path: "com.apple.wallpaper/Store"))
         wallpaperTask = Task { [weak self] in
             let playback = await Task.detached(priority: .userInitiated) { DesktopWallpaperPlayback(url: url) }.value
-            var nextWallpaperCheck = Date.now.addingTimeInterval(2)
             while !Task.isCancelled {
                 guard let self, self.window.isVisible else { return }
                 let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
                 let update = await playback.update(dark: dark)
                 guard !Task.isCancelled else { return }
                 if let image = update.image { self.store.desktopWallpaper = image }
-                if Date.now >= nextWallpaperCheck {
-                    let currentScreen = self.window.screen ?? screen
-                    if NSWorkspace.shared.desktopImageURL(for: currentScreen) != url {
-                        self.updateWallpaper(for: currentScreen)
-                        return
-                    }
-                    nextWallpaperCheck = Date.now.addingTimeInterval(2)
-                }
-                try? await Task.sleep(for: update.delay)
+                guard let delay = update.delay else { return }
+                try? await Task.sleep(for: delay)
             }
         }
+    }
+
+    private func stopWallpaperUpdates() {
+        wallpaperTask?.cancel()
+        wallpaperTask = nil
+        for source in wallpaperSources { source.cancel() }
+        wallpaperSources.removeAll()
+    }
+
+    private func watchWallpaperFile(_ url: URL) {
+        let fd = open(url.path, O_EVTONLY | O_CLOEXEC)
+        guard fd >= 0 else { return }
+        let source = DispatchSource.makeFileSystemObjectSource(
+            fileDescriptor: fd, eventMask: [.write, .delete, .rename], queue: .main
+        )
+        source.setCancelHandler { close(fd) }
+        source.setEventHandler { [weak self] in self?.refreshVisibleWallpaper() }
+        source.resume()
+        wallpaperSources.append(source)
+    }
+
+    private func refreshVisibleWallpaper() {
+        guard window.isVisible, !store.isClosing, let screen = window.screen else { return }
+        updateWallpaper(for: screen, force: true)
     }
 
     func toggle() {
@@ -292,8 +313,7 @@ final class DeckWindowController {
         store.pressedItemID = nil
         store.clearDragState()
         store.swipe.reset()
-        wallpaperTask?.cancel()
-        wallpaperTask = nil
+        stopWallpaperUpdates()
         dockBackdrop?.orderOut(nil)
         dockBackdrop = nil
         window.orderOut(nil)
@@ -321,7 +341,7 @@ final class DeckWindowController {
         trackpadPage = nil
         for monitor in monitors { NSEvent.removeMonitor(monitor) }
         monitors.removeAll()
-        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        for (center, observer) in observers { center.removeObserver(observer) }
         observers.removeAll()
     }
 
@@ -331,6 +351,23 @@ final class DeckWindowController {
         lastWheelTime = 0
         swipeVelocity = 0
         pointerState = .idle
+
+        let workspace = NSWorkspace.shared.notificationCenter
+        let distributed = DistributedNotificationCenter.default()
+        let changes: [(NotificationCenter, Notification.Name)] = [
+            (workspace, NSWorkspace.activeSpaceDidChangeNotification),
+            (workspace, NSWorkspace.didWakeNotification),
+            (.default, .NSSystemClockDidChange),
+            (.default, .NSSystemTimeZoneDidChange),
+            (distributed, Notification.Name("AppleInterfaceThemeChangedNotification")),
+            (distributed, Notification.Name("com.apple.desktop"))
+        ]
+        for (center, name) in changes {
+            let observer = center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.refreshVisibleWallpaper() }
+            }
+            observers.append((center, observer))
+        }
 
         // Enforce a crisp white insertion cursor whenever the search field editor activates.
         let editObserver = NotificationCenter.default.addObserver(
@@ -343,7 +380,7 @@ final class DeckWindowController {
                 textView.insertionPointColor = .white
             }
         }
-        observers.append(editObserver)
+        observers.append((.default, editObserver))
 
         let events: [(NSEvent.EventTypeMask, (NSEvent) -> NSEvent?)] = [
             (.keyDown, { [weak self] in self?.handleKey($0) }),

@@ -66,7 +66,7 @@ enum DesktopBackdrop {
 actor DesktopWallpaperPlayback {
     struct Update: Sendable {
         let image: CGImage?
-        let delay: Duration
+        let delay: Duration?
     }
 
     private let source: CGImageSource?
@@ -103,7 +103,7 @@ actor DesktopWallpaperPlayback {
             frameDelays = Self.delays(in: imageSource)
             let tags = Self.desktopTags(in: imageSource)
             hourlyFrames = (tags["h24"]?["ti"] as? [[String: NSNumber]] ?? []).compactMap { entry in
-                guard let time = entry["t"]?.doubleValue, let index = entry["i"]?.intValue else { return nil }
+                guard let time = entry["t"]?.doubleValue, (0..<1).contains(time), let index = entry["i"]?.intValue else { return nil }
                 return (time, index)
             }.sorted { $0.time < $1.time }
             solarFrames = (tags["solar"]?["si"] as? [[String: NSNumber]] ?? []).compactMap { entry in
@@ -133,10 +133,10 @@ actor DesktopWallpaperPlayback {
             let frame = try? videoFrames.copyCGImage(at: time, actualTime: nil)
             return Update(image: frame.map(DesktopBackdrop.blur), delay: .milliseconds(200))
         }
-        guard let source else { return Update(image: nil, delay: .seconds(4)) }
+        guard let source else { return Update(image: nil, delay: nil) }
 
         let selected: Int
-        let delay: Duration
+        let delay: Duration?
         if !frameDelays.isEmpty {
             let loop = frameDelays.reduce(0, +)
             var remaining = elapsed.truncatingRemainder(dividingBy: loop)
@@ -148,23 +148,52 @@ actor DesktopWallpaperPlayback {
             selected = frame
             delay = .seconds(max(0.16, frameDelays[frame] - remaining))
         } else if !hourlyFrames.isEmpty {
-            let calendar = Calendar.current
-            let time = calendar.dateComponents([.hour, .minute], from: now)
-            let fraction = Double((time.hour ?? 0) * 60 + (time.minute ?? 0)) / 1440
+            let time = Calendar.current.dateComponents([.hour, .minute, .second, .nanosecond], from: now)
+            let minutes = (time.hour ?? 0) * 60 + (time.minute ?? 0)
+            let seconds = Double(minutes * 60 + (time.second ?? 0)) + Double(time.nanosecond ?? 0) / 1e9
+            let fraction = seconds / 86400
             selected = hourlyFrames.last { $0.time <= fraction }?.index ?? hourlyFrames.last?.index ?? primary
-            delay = .seconds(4)
-        } else if !solarFrames.isEmpty, let sun = WallpaperSunPosition.position(at: now) {
-            selected = solarFrames.min { $0.position.distanceSquared(to: sun) < $1.position.distanceSquared(to: sun) }?.index
-                ?? primary
-            delay = .seconds(4)
+            let next = hourlyFrames.first { $0.time > fraction }?.time ?? 1
+            delay = .seconds(max(0.1, next * 86400 - seconds))
+        } else if let index = solarIndex(at: now) {
+            selected = index
+            delay = nextSolarUpdate(after: now, current: index)
         } else {
             selected = (dark ? appearanceFrames.dark : appearanceFrames.light) ?? primary
-            delay = .seconds(4)
+            delay = nil
         }
         let index = (0..<CGImageSourceGetCount(source)).contains(selected) ? selected : primary
         guard lastIndex != index else { return Update(image: nil, delay: delay) }
-        lastIndex = index
-        return Update(image: DesktopBackdrop.blurredImage(from: source, index: index), delay: delay)
+        let image = DesktopBackdrop.blurredImage(from: source, index: index)
+        if image != nil { lastIndex = index }
+        return Update(image: image, delay: delay)
+    }
+
+    private func solarIndex(at date: Date) -> Int? {
+        guard !solarFrames.isEmpty, let sun = WallpaperSunPosition.position(at: date) else { return nil }
+        return solarFrames.min { $0.position.matchRank(for: sun) < $1.position.matchRank(for: sun) }?.index
+    }
+
+    // Predict from metadata only. Probe the next hour in five-minute steps,
+    // then narrow the first change to one second without decoding any images.
+    private func nextSolarUpdate(after now: Date, current: Int) -> Duration {
+        var lower = 0
+        for end in stride(from: 300, through: 3600, by: 300) {
+            var upper = end
+            if solarIndex(at: now.addingTimeInterval(Double(upper))) != current {
+                while upper - lower > 1 {
+                    let mid = (lower + upper) / 2
+                    if solarIndex(at: now.addingTimeInterval(Double(mid))) == current {
+                        lower = mid
+                    } else {
+                        upper = mid
+                    }
+                }
+                return .seconds(upper)
+            }
+            lower = end
+        }
+        return .seconds(3600)
     }
 
     private static func delays(in source: CGImageSource) -> [Double] {

@@ -228,27 +228,48 @@ private struct FolderNameField: View {
     let store: DeckStore
     @State private var editing = false
     @State private var name = ""
-    @FocusState private var focused: Bool
+    @State private var focused = false
 
     var body: some View {
         if editing {
-            TextField("Folder name", text: $name)
-                .textFieldStyle(.roundedBorder)
-                .frame(maxWidth: 280)
-                .focused($focused)
-                .onAppear {
-                    focused = true
-                    store.isRenamingFolder = true
+            let duplicate = store.folderNameTaken(name, excluding: folder.id)
+            // Measure the draft with the same font so the editor stays centered
+            // as it grows. Long names scroll inside the title's width.
+            Text(name.isEmpty ? " " : name)
+                .lineLimit(1)
+                .hidden()
+                .frame(minWidth: 36)
+                .padding(.horizontal, 3)
+                .overlay {
+                    WhiteCursorTextField(
+                        placeholder: "", text: $name, isFocused: $focused,
+                        onSubmit: { if !duplicate { commit() } },
+                        onCancel: { editing = false },
+                        fontSize: 24, alignment: .center, selectAllOnFocus: true
+                    )
+                    .accessibilityLabel("Folder name")
                 }
+                .font(.system(size: 24))
+                .padding(.horizontal, 6)
+                .frame(height: 41)
+                .background(.white.opacity(0.19), in: RoundedRectangle(cornerRadius: 8))
+                .overlay(alignment: .bottom) {
+                    if duplicate {
+                        Text("This folder name is already in use.")
+                            .font(.system(size: 12, weight: .medium))
+                            .fixedSize()
+                            .offset(y: 19)
+                    }
+                }
+                .onAppear { store.isRenamingFolder = true }
                 .onDisappear { store.isRenamingFolder = false }
-                .onExitCommand { editing = false }
-                .onSubmit(commit)
                 .onChange(of: focused) { _, value in
                     if !value { commit() }
                 }
         } else {
             Button {
                 name = folder.name
+                focused = true
                 editing = true
             } label: {
                 Text(folder.name).lineLimit(1)

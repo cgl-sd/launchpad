@@ -106,6 +106,7 @@ final class DeckStore {
         hiddenIDs = Set(defaults.stringArray(forKey: "AppDeck.hidden.v1") ?? [])
         usage = defaults.data(forKey: "AppDeck.usage.v1")
             .flatMap { try? decoder.decode([String: AppUsage].self, from: $0) } ?? [:]
+        if arrangement.numberDuplicateDefaultFolders() { persist() }
     }
 
     var trimmedQuery: String { query.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -366,6 +367,7 @@ final class DeckStore {
         let backup = try JSONDecoder().decode(LayoutBackup.self, from: Data(contentsOf: url))
         guard backup.version == 1, backup.arrangement.isValid else { throw CocoaError(.fileReadCorruptFile) }
         arrangement = backup.arrangement
+        arrangement.numberDuplicateDefaultFolders()
         hiddenIDs = backup.hiddenIDs
         defaults.set(Array(hiddenIDs).sorted(), forKey: "AppDeck.hidden.v1")
         openFolderID = nil
@@ -391,7 +393,8 @@ final class DeckStore {
             pages.move(id, to: min(page, pages.groups.count - 1))
         }
         detachFromFolders(appID)
-        arrangement.folders.append(AppFolder(id: id, name: String(localized: "New Folder"), appIDs: members))
+        let name = arrangement.nextFolderName()
+        arrangement.folders.append(AppFolder(id: id, name: name, appIDs: members))
         savePages(pages, following: id)
         query = ""
         if open { openFolderID = id }
@@ -456,9 +459,15 @@ final class DeckStore {
         }
     }
 
+    func folderNameTaken(_ name: String, excluding id: String) -> Bool {
+        let cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return arrangement.folders.contains { $0.id != id && $0.name.lowercased() == cleaned }
+    }
+
     func renameFolder(_ id: String, to name: String) {
         let cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cleaned.isEmpty, let index = arrangement.folders.firstIndex(where: { $0.id == id }) else { return }
+        guard !cleaned.isEmpty, !folderNameTaken(cleaned, excluding: id),
+              let index = arrangement.folders.firstIndex(where: { $0.id == id }) else { return }
         arrangement.folders[index].name = cleaned
         persist()
     }

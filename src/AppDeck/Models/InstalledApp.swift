@@ -46,6 +46,33 @@ struct Arrangement: Codable {
     // IDs at the beginning of each page after the first. Absent in older backups.
     var pageStarts: [String]?
 
+    func nextFolderName() -> String {
+        let taken = Set(folders.map { $0.name.lowercased() })
+        var number = 1
+        while true {
+            let name = String(localized: "Untitled Folder \(number)")
+            if !taken.contains(name.lowercased()) { return name }
+            number += 1
+        }
+    }
+
+    // Old layouts have no flag distinguishing a default title from a custom one.
+    // Only replace repeated legacy defaults, in the saved grid order.
+    @discardableResult
+    mutating func numberDuplicateDefaultFolders() -> Bool {
+        let duplicates = ["新建文件夹", "New Folder"].filter { name in
+            folders.lazy.filter { $0.name == name }.prefix(2).count == 2
+        }
+        guard !duplicates.isEmpty else { return false }
+        let legacy = folders.indices.filter { duplicates.contains(folders[$0].name) }
+        let indices = Dictionary(uniqueKeysWithValues: legacy.map { (folders[$0].id, $0) })
+        for id in order {
+            guard let index = indices[id] else { continue }
+            folders[index].name = nextFolderName()
+        }
+        return true
+    }
+
     var isValid: Bool {
         guard Set(order).count == order.count,
               Set(folders.map(\.id)).count == folders.count else { return false }

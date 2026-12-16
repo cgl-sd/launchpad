@@ -4,11 +4,13 @@ struct WallpaperSunPosition {
     let altitude: Double
     let azimuth: Double
 
-    func distanceSquared(to other: Self) -> Double {
+    // Solar HEICs can describe an idealized east-to-west arc. Actual sunset
+    // azimuth varies by season and latitude, even at the same light level.
+    // Use direction to distinguish dawn from dusk, then match elevation.
+    func matchRank(for other: Self) -> (Int, Double, Double) {
+        let sameHalf = (azimuth < 180) == (other.azimuth < 180)
         let bearing = abs(azimuth - other.azimuth).truncatingRemainder(dividingBy: 360)
-        let angle = min(bearing, 360 - bearing)
-        let elevation = altitude - other.altitude
-        return elevation * elevation + angle * angle * 0.25
+        return (sameHalf ? 0 : 1, abs(altitude - other.altitude), min(bearing, 360 - bearing))
     }
 
     static func position(at date: Date, in timeZone: TimeZone = .current) -> Self? {

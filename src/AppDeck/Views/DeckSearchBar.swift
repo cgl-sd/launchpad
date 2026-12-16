@@ -84,11 +84,15 @@ struct DeckSearchBar: View {
 
 /// Native `NSTextField` wrapper that enforces a white insertion cursor and clean
 /// focus/blur handoff without SwiftUI's automatic first-responder stealing.
-private struct WhiteCursorTextField: NSViewRepresentable {
+struct WhiteCursorTextField: NSViewRepresentable {
     let placeholder: String
     @Binding var text: String
     @Binding var isFocused: Bool
     let onSubmit: () -> Void
+    var onCancel: (() -> Void)?
+    var fontSize: CGFloat = 15
+    var alignment: NSTextAlignment = .left
+    var selectAllOnFocus = false
 
     func makeCoordinator() -> Coordinator {
         Coordinator(self)
@@ -100,13 +104,14 @@ private struct WhiteCursorTextField: NSViewRepresentable {
         field.isBezeled = false
         field.drawsBackground = false
         field.focusRingType = .none
-        field.font = .systemFont(ofSize: 15)
+        field.font = .systemFont(ofSize: fontSize)
+        field.alignment = alignment
         field.textColor = .white
         field.placeholderAttributedString = NSAttributedString(
             string: placeholder,
             attributes: [
                 .foregroundColor: NSColor.white.withAlphaComponent(0.45),
-                .font: NSFont.systemFont(ofSize: 15)
+                .font: NSFont.systemFont(ofSize: fontSize)
             ]
         )
         field.lineBreakMode = .byTruncatingTail
@@ -114,16 +119,8 @@ private struct WhiteCursorTextField: NSViewRepresentable {
         field.cell?.isScrollable = true
         field.delegate = context.coordinator
         field.stringValue = text
-        field.onMoveToWindow = { [weak field] in
-            guard let field, let window = field.window, context.coordinator.parent.isFocused else { return }
-            DispatchQueue.main.async {
-                guard field.window === window, context.coordinator.parent.isFocused else { return }
-                window.makeFirstResponder(field)
-                if let editor = field.currentEditor() as? NSTextView {
-                    editor.insertionPointColor = .white
-                    editor.setSelectedRange(NSRange(location: editor.string.count, length: 0))
-                }
-            }
+        field.onMoveToWindow = { [weak field, weak coordinator = context.coordinator] in
+            if let field { coordinator?.focus(field) }
         }
         return field
     }
@@ -135,19 +132,7 @@ private struct WhiteCursorTextField: NSViewRepresentable {
         }
         guard let window = field.window else { return }
         if isFocused {
-            let currentEditor = field.currentEditor() as? NSTextView
-            if currentEditor == nil {
-                DispatchQueue.main.async {
-                    guard field.window === window, context.coordinator.parent.isFocused else { return }
-                    window.makeFirstResponder(field)
-                    if let editor = field.currentEditor() as? NSTextView {
-                        editor.insertionPointColor = .white
-                        editor.setSelectedRange(NSRange(location: editor.string.count, length: 0))
-                    }
-                }
-            } else {
-                currentEditor?.insertionPointColor = .white
-            }
+            context.coordinator.focus(field)
         } else if field.currentEditor() != nil {
             DispatchQueue.main.async {
                 if !context.coordinator.parent.isFocused, field.currentEditor() != nil {
@@ -163,6 +148,22 @@ private struct WhiteCursorTextField: NSViewRepresentable {
 
         init(_ parent: WhiteCursorTextField) {
             self.parent = parent
+        }
+
+        func focus(_ field: NSTextField) {
+            guard parent.isFocused, let window = field.window, field.currentEditor() == nil else { return }
+            DispatchQueue.main.async { [weak self, weak field] in
+                guard let self, let field, field.window === window, self.parent.isFocused,
+                      field.currentEditor() == nil else { return }
+                window.makeFirstResponder(field)
+                guard let editor = field.currentEditor() as? NSTextView else { return }
+                editor.insertionPointColor = .white
+                if self.parent.selectAllOnFocus {
+                    editor.selectAll(nil)
+                } else {
+                    editor.setSelectedRange(NSRange(location: editor.string.utf16.count, length: 0))
+                }
+            }
         }
 
         func controlTextDidBeginEditing(_ obj: Notification) {
@@ -189,6 +190,10 @@ private struct WhiteCursorTextField: NSViewRepresentable {
         }
 
         func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+            if commandSelector == #selector(NSResponder.cancelOperation(_:)), let cancel = parent.onCancel {
+                cancel()
+                return true
+            }
             if commandSelector == #selector(NSResponder.insertNewline(_:)) {
                 parent.onSubmit()
                 return true

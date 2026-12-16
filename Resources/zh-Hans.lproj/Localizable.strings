@@ -23,7 +23,8 @@
 "Open" = "打开";
 "Open folder" = "打开文件夹";
 "Show in Finder" = "在访达中显示";
-"New Folder" = "新建文件夹";
+"Untitled Folder %lld" = "未命名文件夹%lld";
+"This folder name is already in use." = "已有同名文件夹，请换一个名称。";
 "New folder with this app" = "用此应用新建文件夹";
 "Move to folder" = "移入文件夹";
 "Move out of folder" = "移出文件夹";
