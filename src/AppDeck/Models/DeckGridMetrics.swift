@@ -9,6 +9,12 @@ struct DeckGridMetrics: Equatable {
 
     var capacity: Int { columns * rows }
 
+    // Allow for the five-point tile inset and the label below the artwork.
+    func searchHighlightPadding(showNames: Bool) -> CGFloat {
+        let verticalSpace = rowHeight - 5 - iconSize - (showNames ? 20 : 0)
+        return max(0, min(iconSize * 0.108, (tileWidth - iconSize) / 2 - 1, verticalSpace / 2))
+    }
+
     init(
         size: CGSize, iconSize preferredSize: CGFloat, columnWidth: CGFloat,
         folder: Bool = false, preferredColumns: Int = 0, preferredRows: Int = 0,

@@ -4,9 +4,8 @@ struct DeckTile: View {
     let item: DeckItem
     let pageIndex: Int
     let pageCount: Int
-    let height: CGFloat
-    let iconSize: CGFloat
-    let tileWidth: CGFloat
+    let metrics: DeckGridMetrics
+    private var iconSize: CGFloat { metrics.iconSize }
     let inFolder: Bool
     let isSelected: Bool
     let accent: Color
@@ -25,13 +24,20 @@ struct DeckTile: View {
         }
         let isPressed = store.pressedItemID == item.id
         let isLaunching = store.launchingItemID == item.id
+        let searching = store.isSearching
+        let highlightPadding = searching ? metrics.searchHighlightPadding(showNames: store.options.showNames) : 0
 
         VStack(spacing: 5) {
             artwork
                 .frame(width: iconSize, height: iconSize)
                 .scaleEffect(isLaunching ? 0.90 : (isPressed ? 0.94 : (isMerging ? mergeScale : 1)))
                 .background {
-                    if isMerging, case .app = item {
+                    if searching && isSelected {
+                        RoundedRectangle(cornerRadius: iconSize * 0.34, style: .continuous)
+                            .fill(.black.opacity(0.38))
+                            .padding(-highlightPadding)
+                            .allowsHitTesting(false)
+                    } else if isMerging, case .app = item {
                         // Leave room for the label in the five-point gap below the icon.
                         RoundedRectangle(cornerRadius: iconSize * 0.27, style: .continuous)
                             .fill(.white.opacity(0.075))
@@ -72,17 +78,17 @@ struct DeckTile: View {
                     .onTapGesture {
                         if !store.isPaged { store.activate(item) }
                     }
-                    .offset(y: inFolder ? 8 : 0)
+                    .offset(y: inFolder ? 8 : highlightPadding)
                     .accessibilityHidden(true)
             }
         }
-        .frame(width: tileWidth, height: height - 5)
+        .frame(width: metrics.tileWidth, height: metrics.rowHeight - 5)
         .background(
-            isSelected ? accent.opacity(0.12) : .clear,
+            isSelected && !searching ? accent.opacity(0.12) : .clear,
             in: RoundedRectangle(cornerRadius: 14)
         )
         .overlay {
-            if isSelected {
+            if isSelected && !searching {
                 RoundedRectangle(cornerRadius: 14).strokeBorder(accent.opacity(0.52))
                     .allowsHitTesting(false)
             }

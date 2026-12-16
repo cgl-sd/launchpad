@@ -155,9 +155,7 @@ struct DeckGrid: View {
                             item: item,
                             pageIndex: 0,
                             pageCount: 1,
-                            height: metrics.rowHeight,
-                            iconSize: metrics.iconSize,
-                            tileWidth: metrics.tileWidth,
+                            metrics: metrics,
                             inFolder: folder,
                             isSelected: isActive && (store.selectedIndex == offset
                                 || (store.isSearching && store.selectedIndex == nil && offset == 0)),
@@ -213,9 +211,7 @@ private struct DeckPageCanvas: View, Equatable {
                     item: entry.item,
                     pageIndex: pageIndex,
                     pageCount: pageCount,
-                    height: metrics.rowHeight,
-                    iconSize: metrics.iconSize,
-                    tileWidth: metrics.tileWidth,
+                    metrics: metrics,
                     inFolder: folder,
                     isSelected: isActive && !store.drag.isActive && (store.selectedIndex == globalIndex
                         || (store.isSearching && store.selectedIndex == nil && globalIndex == 0)),
