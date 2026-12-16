@@ -9,6 +9,7 @@ struct DeckGrid: View {
     var folderTrayFrame: CGRect = .zero
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+    @Environment(\.displayScale) private var displayScale
     private var folder: Bool { folderItems != nil }
     private var isActive: Bool { folder == store.isBrowsingFolder }
 
@@ -41,6 +42,9 @@ struct DeckGrid: View {
                     .onChange(of: frame) { _, updated in recordGeometry(updated) }
                     .onChange(of: metrics) { _, _ in recordGeometry(frame) }
             }
+        }
+        .onChange(of: isPaged, initial: true) { _, paged in
+            if !folder { store.drag.scrolling = !paged }
         }
         .onChange(of: metrics, initial: true) { _, value in
             if folder {
@@ -98,6 +102,7 @@ struct DeckGrid: View {
             nil
         }
 
+        let pixels = Int((metrics.iconSize * displayScale).rounded())
         return DeckPager(
             requestedPage: page,
             pageCount: count,
@@ -112,7 +117,7 @@ struct DeckGrid: View {
                         guard !Task.isCancelled else { return }
                         switch item {
                         case .app(let app):
-                            _ = AppIcons.image(for: app, miniature: false)
+                            _ = AppIcons.image(for: app, miniature: false, pixels: pixels)
                         case .folder(_, let members):
                             for app in members.prefix(9) { _ = AppIcons.image(for: app, miniature: true) }
                         }
@@ -127,7 +132,6 @@ struct DeckGrid: View {
                 DeckPageCanvas(
                     items: items[ranges[index]],
                     pageIndex: index,
-                    pageCount: ranges.count,
                     metrics: metrics,
                     folder: folder,
                     isActive: isActive,
@@ -144,25 +148,37 @@ struct DeckGrid: View {
     }
 
     private func scrollingGrid(_ items: [DeckItem]) -> some View {
-        ScrollViewReader { proxy in
+        let layout = store.drag.homeVisualLayout(for: items[...], pageIndex: 0, capacity: items.count)
+        return ScrollViewReader { proxy in
             ScrollView {
                 LazyVGrid(
                     columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: metrics.columns),
                     spacing: 0
                 ) {
-                    ForEach(Array(items.enumerated()), id: \.element.id) { offset, item in
+                    ForEach(Array(layout.enumerated()), id: \.element.item.id) { offset, entry in
+                        let item = entry.item
                         DeckTile(
                             item: item,
-                            pageIndex: 0,
-                            pageCount: 1,
                             metrics: metrics,
                             inFolder: folder,
-                            isSelected: isActive && (store.selectedIndex == offset
-                                || (store.isSearching && store.selectedIndex == nil && offset == 0)),
+                            isSelected: isActive && store.isSelected(item.id, at: offset),
                             accent: accent,
                             store: store
                         )
+                        .frame(height: metrics.rowHeight, alignment: .top)
+                        .offset(
+                            x: CGFloat(entry.slot % metrics.columns - offset % metrics.columns) * metrics.tileWidth,
+                            y: CGFloat(entry.slot / metrics.columns - offset / metrics.columns) * metrics.rowHeight
+                        )
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.25), value: entry.slot)
                         .id(item.id)
+                    }
+                }
+                .background {
+                    GeometryReader { proxy in
+                        Color.clear.onChange(of: proxy.frame(in: .named("deckRoot")).minY, initial: true) { _, y in
+                            store.drag.scrollContentY = y
+                        }
                     }
                 }
             }
@@ -180,7 +196,7 @@ struct DeckGrid: View {
 /// transform updates in `DeckPager` do not re-evaluate tile layouts.
 private struct DeckPageCanvas: View, Equatable {
     nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.pageIndex == rhs.pageIndex && lhs.pageCount == rhs.pageCount && lhs.metrics == rhs.metrics &&
+        lhs.pageIndex == rhs.pageIndex && lhs.metrics == rhs.metrics &&
         lhs.folder == rhs.folder &&
         lhs.isActive == rhs.isActive && lhs.accent == rhs.accent &&
         lhs.store === rhs.store && lhs.items.startIndex == rhs.items.startIndex &&
@@ -189,7 +205,6 @@ private struct DeckPageCanvas: View, Equatable {
 
     let items: ArraySlice<DeckItem>
     let pageIndex: Int
-    let pageCount: Int
     let metrics: DeckGridMetrics
     let folder: Bool
     let isActive: Bool
@@ -209,12 +224,9 @@ private struct DeckPageCanvas: View, Equatable {
                 let globalIndex = items.startIndex + entry.slot
                 DeckTile(
                     item: entry.item,
-                    pageIndex: pageIndex,
-                    pageCount: pageCount,
                     metrics: metrics,
                     inFolder: folder,
-                    isSelected: isActive && !store.drag.isActive && (store.selectedIndex == globalIndex
-                        || (store.isSearching && store.selectedIndex == nil && globalIndex == 0)),
+                    isSelected: isActive && store.isSelected(entry.item.id, at: globalIndex),
                     accent: accent,
                     store: store
                 )

@@ -12,10 +12,12 @@ final class DeckWindowController {
             slot: Int,
             inFolder: Bool,
             start: CGPoint,
+            selecting: Bool,
             iconCenter: CGPoint,
             iconSize: CGFloat
         )
         case draggingTile
+        case selecting(start: CGPoint, initial: Set<String>)
         case pressingBlank(start: CGPoint, inFolder: Bool)
         case swipingBlank(startX: CGFloat, lastX: CGFloat, lastTime: TimeInterval, velocity: CGFloat)
     }
@@ -418,13 +420,17 @@ final class DeckWindowController {
         let pt = deckPoint(for: event)
 
         if event.type == .rightMouseDown || event.modifierFlags.contains(.control) {
-            guard #available(macOS 14.4, *), store.isPaged, !store.drag.isActive,
-                  !store.isRenamingFolder else { return event }
+            guard !store.drag.isActive, !store.isRenamingFolder,
+                  !store.searchBarFrame.contains(pt), !store.folderTitleFrame.contains(pt) else { return event }
             let hit = store.isBrowsingFolder ? hitTestFolderTile(at: pt) : hitTestHomeTile(at: pt)
-            guard let hit, let view = window.contentView else { return event }
-            let menu = NSHostingMenu(rootView: DeckItemMenu(
-                item: hit.item, pageIndex: store.currentPage, pageCount: store.pageCount, store: store
-            ))
+            guard let hit, let view = window.contentView else {
+                if !store.isBrowsingFolder { DeckMoreMenuController.shared.show(store: store); return nil }
+                return event
+            }
+            if !store.selectedIDs.contains(hit.item.id) { store.clearSelection() }
+            guard #available(macOS 14.4, *) else { return event }
+            let menu = NSHostingMenu(rootView: DeckItemMenu(item: hit.item, store: store))
+            menu.appearance = NSAppearance(named: .darkAqua)
             NSMenu.popUpContextMenu(menu, with: event, for: view)
             return nil
         }
@@ -460,46 +466,53 @@ final class DeckWindowController {
             return event
         }
 
-        // Only intercept grid interactions in paged or folder mode; scroll mode uses ScrollView natively.
-        guard store.isPaged else { return event }
-
-        if store.isBrowsingFolder {
-            if let hit = hitTestFolderTile(at: pt) {
-                store.pressedItemID = hit.item.id
-                pointerState = .pressingTile(
-                    item: hit.item,
-                    page: store.currentPage,
-                    slot: hit.slot,
-                    inFolder: true,
-                    start: pt,
-                    iconCenter: hit.iconCenter,
-                    iconSize: hit.iconSize
-                )
-                return nil
-            }
-            if store.drag.folderTrayFrame.width > 0 && !store.drag.folderTrayFrame.contains(pt) {
-                pointerState = .pressingBlank(start: pt, inFolder: true)
-                return nil
-            }
-            return event
-        }
-
-        if let hit = hitTestHomeTile(at: pt) {
+        let inFolder = store.isBrowsingFolder
+        let selecting = event.modifierFlags.contains(.command)
+        let hit = inFolder ? hitTestFolderTile(at: pt) : hitTestHomeTile(at: pt)
+        if let hit {
+            if !selecting && !store.selectedIDs.contains(hit.item.id) { store.clearSelection() }
             store.pressedItemID = hit.item.id
             pointerState = .pressingTile(
-                item: hit.item,
-                page: store.currentPage,
-                slot: hit.slot,
-                inFolder: false,
-                start: pt,
-                iconCenter: hit.iconCenter,
-                iconSize: hit.iconSize
+                item: hit.item, page: store.currentPage, slot: hit.slot,
+                inFolder: inFolder, start: pt, selecting: selecting,
+                iconCenter: hit.iconCenter, iconSize: hit.iconSize
             )
             return nil
         }
-
-        pointerState = .pressingBlank(start: pt, inFolder: false)
+        if selecting {
+            pointerState = .selecting(start: pt, initial: store.selectedIDs)
+        } else if inFolder && store.drag.folderTrayFrame.contains(pt) && store.selectedIDs.isEmpty {
+            return event
+        } else if !store.isPaged && store.selectedIDs.isEmpty {
+            return event
+        } else {
+            pointerState = .pressingBlank(start: pt, inFolder: inFolder)
+        }
         return nil
+    }
+
+    private func updateSelection(from start: CGPoint, to point: CGPoint, initial: Set<String>) {
+        let folder = store.isBrowsingFolder
+        guard let metrics = folder ? store.drag.folderMetrics : store.drag.homeMetrics else { return }
+        let grid = folder ? store.drag.folderGridFrame : store.drag.contentFrame
+        let viewport = folder ? grid : store.drag.homeGridFrame
+        let rect = CGRect(x: min(start.x, point.x), y: min(start.y, point.y),
+                          width: abs(start.x - point.x), height: abs(start.y - point.y))
+        store.selectionRect = rect
+        store.selectedIndex = nil
+        let ranges = store.activeRanges
+        guard ranges.indices.contains(store.currentPage) else { return }
+        let range = ranges[store.currentPage]
+        let half = metrics.iconSize / 2
+        var ids = initial
+        for (slot, item) in store.items[range].enumerated() {
+            let center = DeckDragSession.slotIconCenter(
+                slot: slot, in: grid, metrics: metrics, showNames: store.options.showNames
+            )
+            let icon = CGRect(x: center.x - half, y: center.y - half, width: half * 2, height: half * 2)
+            if rect.intersection(viewport).intersects(icon) { ids.insert(item.id) }
+        }
+        if ids != store.selectedIDs { store.selectedIDs = ids }
     }
 
     private func handleLeftMouseDragged(_ event: NSEvent) -> NSEvent? {
@@ -510,11 +523,12 @@ final class DeckWindowController {
         case .idle:
             return event
 
-        case .pressingTile(let item, let page, let slot, let inFolder, let start, let iconCenter, let iconSize):
+        case .pressingTile(let item, let page, let slot, let inFolder, let start, let selecting, let iconCenter, let iconSize):
             let distance = hypot(pt.x - start.x, pt.y - start.y)
             if distance >= 5 {
                 store.pressedItemID = nil
                 if store.canArrange && !store.isRenamingFolder {
+                    if selecting && !store.selectedIDs.contains(item.id) { store.toggleSelection(item.id) }
                     pointerState = .draggingTile
                     store.drag.begin(
                         item: item,
@@ -523,11 +537,16 @@ final class DeckWindowController {
                         slot: slot,
                         iconCenter: iconCenter,
                         pointer: start,
-                        iconSize: iconSize
+                        iconSize: iconSize,
+                        selection: store.selection(including: item)
                     )
                     store.drag.updatePointer(pt, store: store)
                 }
             }
+            return nil
+
+        case .selecting(let start, let initial):
+            updateSelection(from: start, to: pt, initial: initial)
             return nil
 
         case .draggingTile:
@@ -573,11 +592,26 @@ final class DeckWindowController {
             }
             return event
 
-        case .pressingTile(let item, _, _, _, let start, _, _):
+        case .selecting(let start, let initial):
+            if hypot(pt.x - start.x, pt.y - start.y) >= 4 {
+                updateSelection(from: start, to: pt, initial: initial)
+            } else {
+                store.clearSelection()
+            }
+            store.selectionRect = nil
+            pointerState = .idle
+            return nil
+        case .pressingTile(let item, _, _, _, let start, let selecting, _, _):
             store.pressedItemID = nil
             pointerState = .idle
             if hypot(pt.x - start.x, pt.y - start.y) < 18 {
-                store.activate(item)
+                if selecting {
+                    store.toggleSelection(item.id)
+                } else if !store.selectedIDs.isEmpty {
+                    store.clearSelection()
+                } else {
+                    store.activate(item)
+                }
             }
             return nil
 
@@ -592,7 +626,9 @@ final class DeckWindowController {
         case .pressingBlank(let start, let inFolder):
             pointerState = .idle
             if hypot(pt.x - start.x, pt.y - start.y) < 14 {
-                if inFolder {
+                if !store.selectedIDs.isEmpty {
+                    store.clearSelection()
+                } else if inFolder {
                     store.openFolderID = nil
                 } else if store.options.clickOutsideToClose {
                     store.dismiss?()
@@ -636,12 +672,13 @@ final class DeckWindowController {
 
     private func hitTestHomeTile(at pt: CGPoint) -> (item: DeckItem, slot: Int, iconCenter: CGPoint, iconSize: CGFloat)? {
         guard let metrics = store.drag.homeMetrics, store.drag.homeGridFrame.width > 0 else { return nil }
+        if !store.isPaged && !store.drag.homeGridFrame.contains(pt) { return nil }
         let items = store.items
         let ranges = store.activeRanges
         let page = store.currentPage
         guard ranges.indices.contains(page) else { return nil }
         let slice = items[ranges[page]]
-        return hitTestSlice(slice, at: pt, gridFrame: store.drag.homeGridFrame, metrics: metrics, inFolder: false)
+        return hitTestSlice(slice, at: pt, gridFrame: store.drag.contentFrame, metrics: metrics, inFolder: false)
     }
 
     private func hitTestFolderTile(at pt: CGPoint) -> (item: DeckItem, slot: Int, iconCenter: CGPoint, iconSize: CGFloat)? {
@@ -712,6 +749,20 @@ final class DeckWindowController {
             }
             return nil
         }
+        if case .selecting(_, let initial) = pointerState {
+            if event.keyCode == kVK_Escape {
+                store.selectedIDs = initial
+                store.selectionRect = nil
+                pointerState = .idle
+            }
+            return nil
+        }
+        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "a",
+           !(window.firstResponder is NSTextView), !store.isRenamingFolder {
+            store.selectedIndex = nil
+            store.selectedIDs = Set(store.items[store.activeRanges[store.currentPage]].map(\.id))
+            return nil
+        }
         if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "f" {
             store.openFolderID = nil
             NotificationCenter.default.post(name: .focusDeckSearch, object: nil)
@@ -748,6 +799,12 @@ final class DeckWindowController {
                 store.moveSelection(step)
                 return nil
             case kVK_Return, kVK_ANSI_KeypadEnter:
+                if !store.selectedIDs.isEmpty {
+                    let selection = store.items.filter { store.selectedIDs.contains($0.id) }
+                    if selection.count == 1, let only = selection.first { store.activate(only) }
+                    else if selection.allSatisfy({ $0.app != nil }) { store.openApps(selection.compactMap(\.app)) }
+                    return nil
+                }
                 if store.selectedIndex == nil && !store.isSearching { return event }
                 store.activateSelection()
                 return nil

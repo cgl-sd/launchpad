@@ -47,6 +47,29 @@ struct DeckPages {
         pushOverflow(from: page)
     }
 
+    /// Keep the selection together on the destination whenever it fits.
+    mutating func move(_ ids: [String], to page: Int, slot: Int?) {
+        guard !ids.isEmpty, (0...groups.count).contains(page) else { return }
+        if page == groups.count { groups.append([]) }
+        let moving = Set(ids)
+        for i in groups.indices { groups[i].removeAll { moving.contains($0) } }
+        let limit = min(groups[page].count, max(0, capacity - ids.count))
+        groups[page].insert(contentsOf: ids, at: min(max(0, slot ?? limit), limit))
+        pushOverflow(from: page)
+    }
+
+    mutating func reorderContinuous(_ ids: [String], slot: Int) {
+        let moving = Set(ids)
+        var flat = groups.joined().filter { !moving.contains($0) }
+        flat.insert(contentsOf: ids, at: min(flat.count, max(0, slot)))
+        var index = 0
+        for i in groups.indices {
+            let end = index + groups[i].count
+            groups[i] = Array(flat[index..<end])
+            index = end
+        }
+    }
+
     private mutating func pushOverflow(from start: Int) {
         var page = start
         while groups[page].count > capacity {

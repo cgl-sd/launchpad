@@ -24,11 +24,15 @@ struct DeckArtwork: View {
 struct AppIconView: View {
     let app: InstalledApp
     var miniature = false
+    var displaySize: CGFloat?
+    @Environment(\.displayScale) private var scale
 
     var body: some View {
-        if let icon = AppIcons.image(for: app, miniature: miniature) {
+        let pixels = displaySize.map { Int(($0 * scale).rounded()) }
+        if let icon = AppIcons.image(for: app, miniature: miniature, pixels: pixels) {
             Image(decorative: icon, scale: 2)
                 .resizable()
+                .interpolation(.high)
                 .scaledToFit()
         } else {
             Image(systemName: "app")

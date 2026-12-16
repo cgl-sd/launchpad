@@ -112,11 +112,10 @@ enum AppIcons {
         return cache
     }()
 
-    static func image(for app: InstalledApp, miniature: Bool) -> CGImage? {
-        // Decode at >= 256 px so cropping transparent icon margins never drops below
-        // 2x Retina display resolution (158-192 px), then resample cleanly once.
-        let targetPixels = miniature ? 64 : 192
-        let decodePixels = miniature ? 128 : 256
+    static func image(for app: InstalledApp, miniature: Bool, pixels: Int? = nil) -> CGImage? {
+        // Render at backing resolution to avoid a second downscale by SwiftUI.
+        let targetPixels = min(320, max(16, pixels ?? (miniature ? 64 : 158)))
+        let decodePixels = miniature ? 128 : (targetPixels > 200 ? 512 : 256)
         let key = "\(targetPixels):\(app.url.path)" as NSString
         if let image = cache.object(forKey: key) { return image }
 

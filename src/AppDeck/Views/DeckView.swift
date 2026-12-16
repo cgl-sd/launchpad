@@ -22,6 +22,15 @@ struct DeckView: View {
                     .scaleEffect(presented || reduceMotion ? 1 : 1.055)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.20), value: presented)
 
+                if let rect = store.selectionRect {
+                    RoundedRectangle(cornerRadius: 4)
+                        .fill(.white.opacity(0.13))
+                        .strokeBorder(.white.opacity(0.52), lineWidth: 0.8)
+                        .frame(width: rect.width, height: rect.height)
+                        .position(x: rect.midX, y: rect.midY)
+                        .allowsHitTesting(false)
+                }
+
                 // Floating dragged icon layer sits above pages and open folders.
                 if store.drag.isActive, let dragged = store.drag.item {
                     DeckFloatingDragOverlay(
@@ -221,6 +230,18 @@ private struct DeckFloatingDragOverlay: View {
                 y: drag.phase == .dragging ? 8 : 2
             )
             .opacity(previewingMerge && !reduceTransparency ? 0.60 : drag.settleOpacity)
+            .overlay(alignment: .topTrailing) {
+                if drag.isDragging && drag.movingIDs.count > 1 {
+                    Text(verbatim: String(drag.movingIDs.count))
+                        .font(.system(size: 13, weight: .bold).monospacedDigit())
+                        .foregroundStyle(.white)
+                        .padding(.horizontal, 5)
+                        .frame(minWidth: 23, minHeight: 23)
+                        .background(.red, in: Capsule())
+                        .overlay(Capsule().strokeBorder(.white, lineWidth: 1.5))
+                        .offset(x: 12, y: -12)
+                }
+            }
             .position(x: center.x, y: center.y)
             .animation(reduceMotion ? nil : .spring(response: 0.22, dampingFraction: 0.82), value: scale)
             .allowsHitTesting(false)

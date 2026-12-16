@@ -45,6 +45,7 @@ struct Arrangement: Codable {
     var folders: [AppFolder] = []
     // IDs at the beginning of each page after the first. Absent in older backups.
     var pageStarts: [String]?
+    var appNames: [String: String]?
 
     func nextFolderName() -> String {
         let taken = Set(folders.map { $0.name.lowercased() })
@@ -90,6 +91,11 @@ struct Arrangement: Codable {
 enum DeckItem: Identifiable, Equatable {
     case app(InstalledApp)
     case folder(AppFolder, [InstalledApp])
+
+    var app: InstalledApp? {
+        if case .app(let app) = self { return app }
+        return nil
+    }
 
     var id: String {
         switch self {

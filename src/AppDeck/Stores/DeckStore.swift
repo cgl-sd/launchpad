@@ -30,6 +30,7 @@ final class DeckStore {
                 || options.usesWallpaper != oldValue.usesWallpaper {
                 displayOptionsChanged?()
             }
+            if options.browsing != oldValue.browsing || options.sort != oldValue.sort { clearSelection() }
             if options.corner != oldValue.corner { hotCornerChanged?() }
         }
     }
@@ -38,18 +39,23 @@ final class DeckStore {
         didSet {
             guard query != oldValue else { return }
             swipe.reset()
-            selectedIndex = nil
+            clearSelection()
             searchPage = 0
         }
     }
     var page = 0
     var searchPage = 0
     var selectedIndex: Int?
+    var selectedIDs = Set<String>()
+    var selectionRect: CGRect?
+    var renameOnOpen: String?
+
     var openFolderID: String? {
         didSet {
             guard openFolderID != oldValue else { return }
             swipe.reset()
-            selectedIndex = nil
+            if openFolderID != renameOnOpen { renameOnOpen = nil }
+            clearSelection()
             folderPage = 0
         }
     }
@@ -141,7 +147,11 @@ final class DeckStore {
         if isSearching {
             let query = trimmedQuery
             return apps.filter { options.showHiddenInSearch || !hiddenIDs.contains($0.id) }
-                .compactMap { app in app.score(for: query).map { (app, $0) } }
+                .compactMap { app in
+                    let alias = arrangement.appNames?[app.id]
+                    let score = alias?.localizedStandardContains(query) == true ? 5 : app.score(for: query)
+                    return score.map { (app, $0) }
+                }
                 .sorted { lhs, rhs in
                     if lhs.1 != rhs.1 { return lhs.1 > rhs.1 }
                     let comparison = lhs.0.name.localizedStandardCompare(rhs.0.name)
@@ -241,7 +251,8 @@ final class DeckStore {
         isRenamingFolder = false
         folderTitleFrame = .zero
         paginationFrame = .zero
-        selectedIndex = nil
+        clearSelection()
+        renameOnOpen = nil
         launchError = nil
         launchingItemID = nil
         pressedItemID = nil
@@ -275,6 +286,7 @@ final class DeckStore {
     }
 
     func moveSelection(_ offset: Int) {
+        selectedIDs.removeAll()
         let count = items.count
         guard count > 0 else { return }
         let ranges = activeRanges
@@ -323,6 +335,8 @@ final class DeckStore {
         if drag.isDragging {
             drag.cancel(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
             finishPendingPageIfUnused()
+        } else if !selectedIDs.isEmpty || selectionRect != nil {
+            clearSelection()
         } else if !query.isEmpty {
             query = ""
         } else if openFolderID != nil {
@@ -333,12 +347,13 @@ final class DeckStore {
     }
 
     func setHidden(_ hidden: Bool, appID: String) {
-        if hidden && options.sort == .manual && arrangement.pageStarts == nil {
-            savePages(homePages)
+        if hidden {
+            hideApps([appID])
+            return
         }
-        if hidden { hiddenIDs.insert(appID) } else { hiddenIDs.remove(appID) }
+        hiddenIDs.remove(appID)
         defaults.set(Array(hiddenIDs).sorted(), forKey: "AppDeck.hidden.v1")
-        selectedIndex = nil
+        clearSelection()
     }
 
     func addSource(_ url: URL) {
@@ -418,53 +433,6 @@ final class DeckStore {
         return id
     }
 
-    /// Commits a home-grid drag into `targetPage` at optional `slot`, returning the resulting slot index on that page.
-    @discardableResult
-    func commitHomeDrag(_ source: String, toPage targetPage: Int, slot: Int?) -> Int {
-        guard openFolderID == nil, !isSearching else { return 0 }
-        var pages = homePages
-        guard (0...pages.groups.count).contains(targetPage) else { return 0 }
-        if targetPage == pages.groups.count {
-            pages.move(source, to: targetPage, before: nil)
-            savePages(pages, following: source)
-            return 0
-        }
-        pages.remove(source)
-        let group = pages.groups[targetPage]
-        let insertion = slot.map { min(max(0, $0), min(group.count, homeCapacity - 1)) } ?? group.count
-        let anchor = insertion < group.count ? group[insertion] : nil
-        pages.move(source, to: targetPage, before: anchor)
-        savePages(pages, following: source)
-        let finalPages = homePages
-        if let finalPage = finalPages.page(of: source),
-           let finalSlot = finalPages.groups[finalPage].firstIndex(of: source) {
-            return finalSlot
-        }
-        return insertion
-    }
-
-    /// Reorder only visible slots on the dragged page. Hidden and unavailable
-    /// members keep their original positions in the persisted folder.
-    @discardableResult
-    func commitFolderDrag(_ source: String, in folderID: String, toSlot slot: Int) -> Int? {
-        guard isBrowsingFolder, openFolderID == folderID,
-              let index = arrangement.folders.firstIndex(where: { $0.id == folderID }) else { return nil }
-        let range = activeRanges[currentPage]
-        var visible = items[range].map(\.id)
-        guard let origin = visible.firstIndex(of: source) else { return nil }
-        let clamped = min(max(0, slot), visible.count - 1)
-        guard origin != clamped else { return origin }
-        visible.remove(at: origin)
-        visible.insert(source, at: clamped)
-        let pageIDs = Set(visible)
-        var members = arrangement.folders[index].appIDs
-        let positions = members.indices.filter { pageIDs.contains(members[$0]) }
-        for (position, id) in zip(positions, visible) { members[position] = id }
-        arrangement.folders[index].appIDs = members
-        persist()
-        return clamped
-    }
-
     func enablePendingPage() {
         pendingPage = true
     }
@@ -499,21 +467,12 @@ final class DeckStore {
     }
 
     func moveToFolder(_ appID: String, folderID: String) {
-        guard let index = arrangement.folders.firstIndex(where: { $0.id == folderID }),
-              !arrangement.folders[index].appIDs.contains(appID) else { return }
-        var pages = homePages
-        pages.remove(appID)
-        detachFromFolders(appID)
-        arrangement.folders[index].appIDs.append(appID)
-        savePages(pages)
+        groupApps([appID], into: folderID)
     }
 
     func moveOutOfFolder(_ appID: String) {
         guard let folder = arrangement.folders.first(where: { $0.appIDs.contains(appID) }) else { return }
-        var pages = homePages
-        pages.replace(folder.id, with: [folder.id, appID])
-        detachFromFolders(appID)
-        savePages(pages, following: appID)
+        extractApps([appID], from: folder.id)
     }
 
     @discardableResult
@@ -736,7 +695,7 @@ final class DeckStore {
     }
 
     private func persist() {
-        selectedIndex = nil
+        clearSelection()
         if let data = try? JSONEncoder().encode(arrangement) {
             defaults.set(data, forKey: Self.storageKey)
         }
@@ -745,4 +704,134 @@ final class DeckStore {
 
 extension Notification.Name {
     static let reopenForLaunchError = Notification.Name("AppDeck.reopenForLaunchError")
+}
+
+extension DeckStore {
+    func clearSelection() {
+        selectedIDs.removeAll()
+        selectedIndex = nil
+        selectionRect = nil
+    }
+
+    func isSelected(_ id: String, at index: Int) -> Bool {
+        guard !drag.isActive else { return false }
+        if !selectedIDs.isEmpty { return selectedIDs.contains(id) }
+        return selectedIndex == index || (isSearching && selectedIndex == nil && index == 0)
+    }
+
+    func toggleSelection(_ id: String) {
+        selectedIndex = nil
+        if !selectedIDs.insert(id).inserted { selectedIDs.remove(id) }
+    }
+
+    func selection(including item: DeckItem) -> [DeckItem] {
+        guard selectedIDs.contains(item.id) else { return [item] }
+        return items.filter { selectedIDs.contains($0.id) }
+    }
+
+    func displayName(for item: DeckItem) -> String {
+        if case .app = item, let alias = arrangement.appNames?[item.id] { return alias }
+        return item.name
+    }
+
+    func renameApp(_ app: InstalledApp, to name: String) {
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        var names = arrangement.appNames ?? [:]
+        names[app.id] = name.isEmpty || name == app.name ? nil : name
+        arrangement.appNames = names.isEmpty ? nil : names
+        persist()
+    }
+
+    @discardableResult
+    func moveItems(_ ids: [String], toPage target: Int, slot: Int?) -> Int {
+        guard !isSearching, openFolderID == nil, let first = ids.first else { return 0 }
+        var pages = homePages
+        let moving = Set(ids)
+        guard moving.count == ids.count, moving.isSubset(of: Set(pages.groups.joined())),
+              (0...pages.groups.count).contains(target) else { return 0 }
+        if !isPaged, let slot {
+            pages.reorderContinuous(ids, slot: slot)
+            savePages(pages)
+            return homeItems.firstIndex { $0.id == first } ?? 0
+        }
+        pages.move(ids, to: target, slot: slot)
+        let result = pages.groups[target].firstIndex(of: first) ?? 0
+        savePages(pages, following: first)
+        return result
+    }
+
+    /// Preserve hidden and unavailable members at their original positions.
+    func reorderMembers(_ ids: [String], in folderID: String, toSlot slot: Int) -> Int? {
+        guard isBrowsingFolder, openFolderID == folderID, !ids.isEmpty,
+              let index = arrangement.folders.firstIndex(where: { $0.id == folderID }) else { return nil }
+        var visible = items.map(\.id)
+        let moving = Set(ids)
+        guard moving.count == ids.count, moving.isSubset(of: Set(visible)) else { return nil }
+        let range = activeRanges[currentPage]
+        visible.removeAll { moving.contains($0) }
+        let insertion = min(visible.count, range.lowerBound + min(max(0, slot), max(0, folderCapacity - ids.count)))
+        visible.insert(contentsOf: ids, at: insertion)
+        let shown = Set(visible)
+        var members = arrangement.folders[index].appIDs
+        let positions = members.indices.filter { shown.contains(members[$0]) }
+        for (position, id) in zip(positions, visible) { members[position] = id }
+        arrangement.folders[index].appIDs = members
+        persist()
+        return max(0, insertion - range.lowerBound)
+    }
+
+    /// Group an ordered set of apps in one layout write. Folders cannot nest.
+    @discardableResult
+    func groupApps(_ ids: [String], into destination: String? = nil, on target: String? = nil) -> String? {
+        guard let first = ids.first, Set(ids).count == ids.count,
+              Set(ids).isSubset(of: Set(apps.map(\.id))) else { return nil }
+        var pages = homePages
+        let anchor = target ?? first
+        let result: String
+        if let destination {
+            guard let index = arrangement.folders.firstIndex(where: { $0.id == destination }),
+                  Set(ids).isDisjoint(with: arrangement.folders[index].appIDs) else { return nil }
+            for id in ids { pages.remove(id); detachFromFolders(id) }
+            arrangement.folders[index].appIDs.append(contentsOf: ids)
+            result = destination
+        } else {
+            guard pages.page(of: anchor) != nil,
+                  target == nil || (!ids.contains(anchor) && apps.contains { $0.id == anchor }) else { return nil }
+            result = "folder:" + UUID().uuidString
+            for id in ids where id != anchor { pages.remove(id) }
+            pages.replace(anchor, with: [result])
+            let members = target.map { [$0] + ids } ?? ids
+            for id in members { detachFromFolders(id) }
+            let name = arrangement.nextFolderName()
+            arrangement.folders.append(AppFolder(id: result, name: name, appIDs: members))
+        }
+        savePages(pages, following: result)
+        return result
+    }
+
+    func extractApps(_ ids: [String], from folderID: String) {
+        guard let folder = arrangement.folders.first(where: { $0.id == folderID }),
+              !ids.isEmpty, Set(ids).count == ids.count, Set(ids).isSubset(of: folder.appIDs) else { return }
+        var pages = homePages
+        pages.replace(folder.id, with: [folder.id] + ids)
+        for id in ids { detachFromFolders(id) }
+        savePages(pages, following: ids.first)
+    }
+
+    func hideApps(_ ids: [String]) {
+        if options.sort == .manual && arrangement.pageStarts == nil { savePages(homePages) }
+        hiddenIDs.formUnion(ids)
+        defaults.set(Array(hiddenIDs).sorted(), forKey: "AppDeck.hidden.v1")
+        clearSelection()
+    }
+
+    func openApps(_ apps: [InstalledApp]) {
+        guard let last = apps.last else { return }
+        for app in apps.dropLast() {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = false
+            NSWorkspace.shared.openApplication(at: app.url, configuration: config) { _, _ in }
+        }
+        activate(.app(last))
+    }
 }

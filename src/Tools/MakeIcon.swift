@@ -5,14 +5,10 @@ import ImageIO
 import SwiftUI
 import UniformTypeIdentifiers
 
-// Draw the macOS 15 Sequoia Launchpad icon at 1024x1024 using continuous
-// squircle contours and the official nine-swatch color layout.
+// Draw a macOS 15-style grid directly at each iconset resolution.
 let side = 1024
 let space = CGColorSpace(name: CGColorSpace.sRGB)!
-let canvas = CGContext(
-    data: nil, width: side, height: side, bitsPerComponent: 8,
-    bytesPerRow: 0, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-)!
+
 
 func color(_ rgb: Int, alpha: CGFloat = 1) -> CGColor {
     CGColor(
@@ -23,15 +19,14 @@ func color(_ rgb: Int, alpha: CGFloat = 1) -> CGColor {
     )
 }
 
-/// Build Apple's exact continuous curvature squircle path inside `rect`.
 func squirclePath(in rect: CGRect, radius r: CGFloat) -> CGPath {
     Path(roundedRect: rect, cornerRadius: r, style: .continuous).cgPath
 }
 
-func drawPlate(_ bounds: CGRect, radius: CGFloat) {
+func drawPlate(_ canvas: CGContext, _ bounds: CGRect, radius: CGFloat, scale: CGFloat) {
     let path = squirclePath(in: bounds, radius: radius)
     canvas.saveGState()
-    canvas.setShadow(offset: CGSize(width: 0, height: -14), blur: 28, color: color(0x000000, alpha: 0.24))
+    canvas.setShadow(offset: CGSize(width: 0, height: -14 * scale), blur: 28 * scale, color: color(0x000000, alpha: 0.24))
     canvas.setFillColor(color(0xffffff))
     canvas.addPath(path)
     canvas.fillPath()
@@ -66,17 +61,8 @@ func drawPlate(_ bounds: CGRect, radius: CGFloat) {
     canvas.restoreGState()
 }
 
-func drawSwatch(_ bounds: CGRect, radius: CGFloat, colors: [Int], shadowColor: Int) {
+func drawSwatch(_ canvas: CGContext, _ bounds: CGRect, radius: CGFloat, colors: [Int]) {
     let path = squirclePath(in: bounds, radius: radius)
-    // Soft colored ambient drop shadow beneath each tile.
-    canvas.saveGState()
-    canvas.setShadow(offset: CGSize(width: 0, height: -5), blur: 10, color: color(shadowColor, alpha: 0.30))
-    canvas.setFillColor(color(colors[1]))
-    canvas.addPath(path)
-    canvas.fillPath()
-    canvas.restoreGState()
-
-    // Main vertical gradient fill.
     canvas.saveGState()
     canvas.addPath(path)
     canvas.clip()
@@ -91,56 +77,43 @@ func drawSwatch(_ bounds: CGRect, radius: CGFloat, colors: [Int], shadowColor: I
         end: CGPoint(x: bounds.midX, y: bounds.minY),
         options: []
     )
-    // Subtle glossy top highlight fade.
-    let gloss = CGGradient(
-        colorsSpace: space,
-        colors: [color(0xffffff, alpha: 0.28), color(0xffffff, alpha: 0.0)] as CFArray,
-        locations: [0, 1]
-    )!
-    canvas.drawLinearGradient(
-        gloss,
-        start: CGPoint(x: bounds.midX, y: bounds.maxY),
-        end: CGPoint(x: bounds.midX, y: bounds.midY),
-        options: []
-    )
-    // Inner top/perimeter rim.
-    canvas.setStrokeColor(color(0xffffff, alpha: 0.24))
-    canvas.setLineWidth(4)
+    canvas.setStrokeColor(color(0xffffff, alpha: 0.13))
+    canvas.setLineWidth(2)
     canvas.addPath(path)
     canvas.strokePath()
     canvas.restoreGState()
 }
 
-drawPlate(CGRect(x: 100, y: 100, width: 824, height: 824), radius: 185)
-
-let swatches: [(colors: [Int], shadow: Int)] = [
-    ([0x7ef969, 0x45e641, 0x00c205], 0x007a03),
-    ([0xffde2b, 0xffbe0f, 0xff9400], 0xb86200),
-    ([0xffa60a, 0xf77e0d, 0xef4c00], 0xa63000),
-    ([0xff3b30, 0xda1e17, 0xa20000], 0x700000),
-    ([0xd7e4ea, 0xa1abae, 0x545759], 0x2c2e30),
-    ([0xff285c, 0xff4562, 0xeb2840], 0x9c1024),
-    ([0xc855f2, 0x9b3fd1, 0x5c089e], 0x3b0469),
-    ([0x12dcff, 0x168ff5, 0x0439d6], 0x02218a),
-    ([0x54e8d8, 0x22caa0, 0x009c5c], 0x00663b)
+let swatches = [
+    [0x7ef969, 0x49e745, 0x00c205], [0xffda1e, 0xffbf12, 0xff9400], [0xffa600, 0xf78710, 0xf45000],
+    [0xff342b, 0xda2119, 0xa20000], [0xd5e4ea, 0xa6aeb0, 0x545759], [0xff2057, 0xff4962, 0xeb2840],
+    [0xc351f0, 0x9d42d0, 0x5c089e], [0x0ad8ff, 0x1a92f5, 0x0439d6], [0x4ce8d8, 0x29cca4, 0x009c5c]
 ]
 
-let tileSide: CGFloat = 152
-let pitch: CGFloat = 198
-let centerOrigin = (CGFloat(side) - tileSide) / 2
-for (index, swatch) in swatches.enumerated() {
-    let col = CGFloat(index % 3 - 1)
-    let row = CGFloat(1 - index / 3)
-    let rect = CGRect(
-        x: centerOrigin + col * pitch,
-        y: centerOrigin + row * pitch,
-        width: tileSide,
-        height: tileSide
-    )
-    drawSwatch(rect, radius: 37, colors: swatch.colors, shadowColor: swatch.shadow)
+func render(pixels: Int, to output: URL) {
+    let canvas = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
+                       space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    let scale = CGFloat(pixels) / CGFloat(side)
+    canvas.scaleBy(x: scale, y: scale)
+    let inset = (100 * scale).rounded() / scale
+    let plate = CGRect(x: 0, y: 0, width: side, height: side).insetBy(dx: inset, dy: inset)
+    drawPlate(canvas, plate, radius: plate.width * 0.225, scale: scale)
+    let tile = (144 * scale).rounded()
+    let pitch = (200 * scale).rounded()
+    let origin = ((CGFloat(pixels) - tile) / 2).rounded()
+    for (index, colors) in swatches.enumerated() {
+        let x = origin + CGFloat(index % 3 - 1) * pitch
+        let y = origin + CGFloat(1 - index / 3) * pitch
+        let rect = CGRect(x: x / scale, y: y / scale, width: tile / scale, height: tile / scale)
+        drawSwatch(canvas, rect, radius: rect.width * 0.24, colors: colors)
+    }
+    let destination = CGImageDestinationCreateWithURL(output as CFURL, UTType.png.identifier as CFString, 1, nil)!
+    CGImageDestinationAddImage(destination, canvas.makeImage()!, nil)
+    precondition(CGImageDestinationFinalize(destination))
 }
 
-let output = URL(fileURLWithPath: CommandLine.arguments[1])
-let destination = CGImageDestinationCreateWithURL(output as CFURL, UTType.png.identifier as CFString, 1, nil)!
-CGImageDestinationAddImage(destination, canvas.makeImage()!, nil)
-CGImageDestinationFinalize(destination)
+let iconset = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+for size in [16, 32, 128, 256, 512] {
+    render(pixels: size, to: iconset.appending(path: "icon_\(size)x\(size).png"))
+    render(pixels: size * 2, to: iconset.appending(path: "icon_\(size)x\(size)@2x.png"))
+}

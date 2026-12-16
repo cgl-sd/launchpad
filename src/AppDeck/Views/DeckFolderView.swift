@@ -193,7 +193,7 @@ struct DeckFolderMorphLayer: View, Animatable {
 
                     if store.options.showNames && labelOpacity > 0.01 {
                         let labelPos = layout.labelCenter(at: index, showNames: true)
-                        Text(app.name)
+                        Text(store.displayName(for: item))
                             .font(.system(size: 12, weight: .medium))
                             .lineLimit(1)
                             .truncationMode(.middle)
@@ -276,6 +276,14 @@ private struct FolderNameField: View {
             }
             .buttonStyle(.plain)
             .help("Rename folder")
+            .onAppear {
+                if store.renameOnOpen == folder.id {
+                    store.renameOnOpen = nil
+                    name = folder.name
+                    focused = true
+                    editing = true
+                }
+            }
         }
     }
 

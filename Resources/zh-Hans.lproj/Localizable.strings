@@ -149,3 +149,20 @@
 "Done" = "完成";
 "Show hidden apps in search results" = "在搜索结果中显示隐藏应用";
 "Wallpaper opacity" = "壁纸不透明度";
+
+"Selected %lld items" = "已选中 %lld 个项目";
+"Add to Dock" = "添加到程序坞";
+"Already in the Dock" = "已在程序坞中";
+"Could not update the Dock." = "无法更新程序坞。";
+"Get Info" = "显示简介";
+"Rename" = "重命名";
+"Rename in Launchpad" = "在启动台中重命名";
+"Leave blank to restore the original name." = "留空可恢复原名称。";
+"Create New Folder" = "创建新文件夹";
+"Move to" = "移动到";
+"Hide" = "隐藏";
+"New Page" = "新建页面";
+"Uninstall…" = "卸载…";
+"Move %@ to the Trash?" = "要将“%@”移到废纸篓吗？";
+"Only the application will be moved. Its data will be kept." = "仅移动应用本身，保留应用数据。";
+"Move to Trash" = "移到废纸篓";

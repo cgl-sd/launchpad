@@ -2,8 +2,6 @@ import SwiftUI
 
 struct DeckTile: View {
     let item: DeckItem
-    let pageIndex: Int
-    let pageCount: Int
     let metrics: DeckGridMetrics
     private var iconSize: CGFloat { metrics.iconSize }
     let inFolder: Bool
@@ -14,7 +12,7 @@ struct DeckTile: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        let isHiddenForDrag = store.drag.hiddenItemID == item.id
+        let isHiddenForDrag = store.drag.movingSet.contains(item.id)
             || store.draggingItemID == item.id
             || store.morphingFolderID == item.id
         let isMerging = store.drag.mergeTargetID == item.id || store.mergeTargetID == item.id
@@ -58,25 +56,19 @@ struct DeckTile: View {
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: isLaunching)
                 .padding(6)
                 .contentShape(Rectangle())
-                .onTapGesture {
-                    if !store.isPaged { store.activate(item) }
-                }
                 .padding(-6)
                 .accessibilityElement(children: .ignore)
-                .accessibilityLabel(item.name)
+                .accessibilityLabel(store.displayName(for: item))
                 .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
                 .accessibilityAction { store.activate(item) }
 
             if store.options.showNames {
-                Text(item.name)
+                Text(store.displayName(for: item))
                     .font(.system(size: 12, weight: .medium))
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .padding(.horizontal, 6)
                     .contentShape(Rectangle())
-                    .onTapGesture {
-                        if !store.isPaged { store.activate(item) }
-                    }
                     .offset(y: inFolder ? 8 : highlightPadding)
                     .accessibilityHidden(true)
             }
@@ -84,14 +76,14 @@ struct DeckTile: View {
         .frame(width: metrics.tileWidth, height: metrics.rowHeight - 5)
         .opacity(isHiddenForDrag ? 0 : 1)
         .allowsHitTesting(!isHiddenForDrag)
-        .modifier(TileMenu(item: item, pageIndex: pageIndex, pageCount: pageCount, store: store))
+        .modifier(TileMenu(item: item, store: store))
     }
 
     @ViewBuilder
     private var artwork: some View {
         switch item {
         case .app(let target):
-            AppIconView(app: target)
+            AppIconView(app: target, displaySize: iconSize)
         case .folder(let folder, let apps):
             let hiddenApp = store.drag.hiddenMiniFolderID == folder.id ? store.drag.hiddenMiniAppID : nil
             FolderThumbnail(
@@ -129,67 +121,18 @@ private struct SelectionHighlight: View {
     }
 }
 
-/// Paged clicks are routed by the window. Build their menus on demand instead
+/// Clicks are routed by the window. Build their menus on demand instead
 /// of observing the layout and allocating menu trees for every offscreen tile.
 private struct TileMenu: ViewModifier {
     let item: DeckItem
-    let pageIndex: Int
-    let pageCount: Int
     let store: DeckStore
 
     func body(content: Content) -> some View {
-        if #available(macOS 14.4, *), store.isPaged {
+        if #available(macOS 14.4, *) {
             content
         } else {
             content.contextMenu {
-                DeckItemMenu(item: item, pageIndex: pageIndex, pageCount: pageCount, store: store)
-            }
-        }
-    }
-}
-
-struct DeckItemMenu: View {
-    let item: DeckItem
-    let pageIndex: Int
-    let pageCount: Int
-    let store: DeckStore
-
-    var body: some View {
-        switch item {
-        case .app(let app):
-            Button("Open") { store.activate(item) }
-            Button("Show in Finder") {
-                store.dismissForLaunch?()
-                NSWorkspace.shared.activateFileViewerSelecting([app.url])
-            }
-            if store.hiddenIDs.contains(app.id) {
-                Button("Show in launcher") { store.setHidden(false, appID: app.id) }
-            } else {
-                Button("Hide app") { store.setHidden(true, appID: app.id) }
-            }
-            Divider()
-            if store.arrangement.folders.contains(where: { $0.appIDs.contains(app.id) }) {
-                Button("Move out of folder") { store.moveOutOfFolder(app.id) }
-            }
-            Button("New folder with this app") { store.createFolder(containing: app.id) }
-            let availableFolders = store.arrangement.folders.filter { !$0.appIDs.contains(app.id) }
-            if !availableFolders.isEmpty {
-                Menu("Move to folder") {
-                    ForEach(availableFolders) { folder in
-                        Button(folder.name) { store.moveToFolder(app.id, folderID: folder.id) }
-                    }
-                }
-            }
-        case .folder(let folder, _):
-            Button("Open folder") { store.openFolderID = folder.id }
-            Button("Ungroup folder") { store.dissolveFolder(folder.id) }
-        }
-
-        if store.canArrange && store.openFolderID == nil && pageCount > 1 {
-            Menu("Move to page") {
-                ForEach(Array((0..<pageCount).filter { $0 != pageIndex }), id: \.self) { page in
-                    Button("Page \(page + 1)") { store.moveToPage(item.id, page: page) }
-                }
+                DeckItemMenu(item: item, store: store)
             }
         }
     }

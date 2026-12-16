@@ -47,11 +47,7 @@ cp -R Resources/zh-Hans.lproj "$app/Contents/Resources/"
 
 icon="$build_cache/Launchpad.icns"
 if [[ ! -f "$icon" || src/Tools/MakeIcon.swift -nt "$icon" ]]; then
-    "${swift_command[@]}" -module-cache-path "$CLANG_MODULE_CACHE_PATH" src/Tools/MakeIcon.swift "$build_cache/Icon.png"
-    for size in 16 32 128 256 512; do
-        /usr/bin/sips -z "$size" "$size" "$build_cache/Icon.png" --out "$iconset/icon_${size}x${size}.png" >/dev/null
-        /usr/bin/sips -z "$((size * 2))" "$((size * 2))" "$build_cache/Icon.png" --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
-    done
+    "${swift_command[@]}" -module-cache-path "$CLANG_MODULE_CACHE_PATH" src/Tools/MakeIcon.swift "$iconset"
     /usr/bin/iconutil --convert icns --output "$icon" "$iconset"
 fi
 cp "$icon" "$app/Contents/Resources/Launchpad.icns"
