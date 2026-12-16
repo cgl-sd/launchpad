@@ -70,6 +70,7 @@ final class DeckStore {
     var displayOptionsChanged: (() -> Void)?
     var hotCornerChanged: (() -> Void)?
     var desktopWallpaper: CGImage?
+    var wallpaperFrame: CGRect?
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
@@ -358,12 +359,23 @@ final class DeckStore {
         guard source != target.id, canArrange else { return false }
         let sourceIsApp = apps.contains { $0.id == source }
         guard sourceIsApp || arrangement.folders.contains(where: { $0.id == source }) else { return false }
+        // Removing the source shifts the target by one slot. At a page boundary,
+        // keep the inserted item on the page where the user released it.
+        var insertAfter = position == .after
+        if isPaged, position != .inside {
+            let visible = items
+            if let start = visible.firstIndex(where: { $0.id == source }),
+               let end = visible.firstIndex(where: { $0.id == target.id }) {
+                if start < end && end.isMultiple(of: capacity) { insertAfter = true }
+                if start > end && (end + 1).isMultiple(of: capacity) { insertAfter = false }
+            }
+        }
         if let folder = openFolder {
             guard sourceIsApp, folder.appIDs.contains(target.id) else { return false }
             guard let index = arrangement.folders.firstIndex(where: { $0.id == folder.id }) else { return false }
             removeFromLayout(source)
             guard let targetIndex = arrangement.folders[index].appIDs.firstIndex(of: target.id) else { return false }
-            arrangement.folders[index].appIDs.insert(source, at: targetIndex + (position == .after ? 1 : 0))
+            arrangement.folders[index].appIDs.insert(source, at: targetIndex + (insertAfter ? 1 : 0))
         } else {
             adoptVisibleOrder()
             if sourceIsApp && position == .inside {
@@ -376,7 +388,7 @@ final class DeckStore {
             materializeOrder()
             removeFromLayout(source)
             guard let index = arrangement.order.firstIndex(of: target.id) else { return false }
-            arrangement.order.insert(source, at: index + (position == .after ? 1 : 0))
+            arrangement.order.insert(source, at: index + (insertAfter ? 1 : 0))
         }
         persist()
         return true
@@ -399,8 +411,9 @@ final class DeckStore {
     }
 
     func beginDragging(_ id: String) {
-        dragExitTask?.cancel()
-        dragExitTask = nil
+        keepDraggingActive()
+        cancelDropEdgePaging()
+        swipeOffset = 0
         draggingItemID = id
         dropTarget = nil
     }
@@ -436,7 +449,10 @@ final class DeckStore {
         }
         dragExitTask?.cancel()
         dragExitTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(180))
+            // During a page turn there can be a gap with no registered destination.
+            repeat {
+                try? await Task.sleep(for: .milliseconds(180))
+            } while !Task.isCancelled && NSEvent.pressedMouseButtons & 1 != 0
             guard let self, !Task.isCancelled, self.draggingItemID != nil, self.dropTarget == nil else { return }
             self.dragExitTask = nil
             self.draggingItemID = nil

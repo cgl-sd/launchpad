@@ -353,6 +353,7 @@ struct SettingsView: View {
                     Spacer()
                     HStack(spacing: 12) {
                         backgroundChoice("系统壁纸", selected: !store.options.frostedBackground) {
+                            store.options.useDesktopWallpaper = true
                             store.options.frostedBackground = false
                         }
                         backgroundChoice("毛玻璃", selected: store.options.frostedBackground) {
@@ -372,7 +373,7 @@ struct SettingsView: View {
                     SettingsRow {
                         Text("壁纸不透明度")
                         Spacer()
-                        Slider(value: $store.options.wallpaperOpacity, in: 0.55...1.0)
+                        Slider(value: $store.options.wallpaperOpacity, in: 0...1)
                             .frame(width: 126)
                     }
                 }

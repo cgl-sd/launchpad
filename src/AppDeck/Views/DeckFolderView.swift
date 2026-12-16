@@ -38,6 +38,7 @@ struct DeckFolderView: View {
             VStack(spacing: 0) {
                 DeckGrid(store: store, metrics: metrics, accent: accent, folder: true)
                     .frame(height: gridHeight)
+                    .offset(x: -1)
                 if count > metrics.capacity {
                     DeckPagination(store: store)
                         .frame(height: 37)
@@ -45,9 +46,7 @@ struct DeckFolderView: View {
             }
             .padding(.vertical, 17.5)
             .background {
-                DeckGlassSurface(radius: 28)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
+                FolderGlassSurface(radius: 28)
             }
         }
         .frame(width: width)

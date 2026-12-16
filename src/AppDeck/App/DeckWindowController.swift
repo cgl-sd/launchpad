@@ -22,8 +22,8 @@ final class DeckWindowController {
         window.title = "Launchpad"
         window.isReleasedWhenClosed = false
         window.isRestorable = false
-        window.isOpaque = true
-        window.backgroundColor = NSColor(srgbRed: 0.035, green: 0.055, blue: 0.095, alpha: 1)
+        window.isOpaque = false
+        window.backgroundColor = .clear
         window.hasShadow = false
         // Stay above the system menu bar so the borderless launcher covers it locally
         // without asking AppKit to hide the menu bar (which also hides the Dock).
@@ -44,9 +44,7 @@ final class DeckWindowController {
         let frontmost = NSWorkspace.shared.frontmostApplication
         previousApp = frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : frontmost
         store.prepareToShow()
-        let hosting = NSHostingView(rootView: DeckView(store: store))
-        hosting.sizingOptions = []
-        window.contentView = hosting
+        window.contentView = Self.contentView(for: store)
         installEventMonitors()
         NSApp.activate()
         previousPresentation = NSApp.presentationOptions
@@ -58,10 +56,22 @@ final class DeckWindowController {
         }
     }
 
+    static func contentView(for store: DeckStore) -> NSView {
+        // Keep the live system blur outside the SwiftUI layer that draws the wallpaper.
+        let backdrop = NSVisualEffectView()
+        backdrop.blendingMode = .behindWindow
+        backdrop.material = .hudWindow
+        backdrop.state = .active
+        backdrop.appearance = NSAppearance(named: .darkAqua)
+        let hosting = NSHostingView(rootView: DeckView(store: store))
+        hosting.sizingOptions = []
+        hosting.frame = backdrop.bounds
+        hosting.autoresizingMask = [.width, .height]
+        backdrop.addSubview(hosting)
+        return backdrop
+    }
+
     private func applyDisplayConfiguration() {
-        window.isOpaque = !store.options.frostedBackground
-        window.backgroundColor = store.options.frostedBackground
-            ? .clear : NSColor(srgbRed: 0.035, green: 0.055, blue: 0.095, alpha: 1)
         window.level = store.options.display == .fullScreen ? .statusBar : .modalPanel
         window.hasShadow = store.options.display == .window
         window.isMovableByWindowBackground = store.options.display == .window
@@ -92,6 +102,11 @@ final class DeckWindowController {
             screenFrame: screen.frame, visibleFrame: screen.visibleFrame, hideDock: store.options.hideDock
         )
         window.setFrame(store.options.display == .fullScreen ? fullFrame : centered, display: window.isVisible)
+        // Match the desktop crop even when a visible Dock shortens or shifts the window.
+        store.wallpaperFrame = store.options.display == .fullScreen ? CGRect(
+            x: screen.frame.minX - fullFrame.minX, y: fullFrame.maxY - screen.frame.maxY,
+            width: screen.frame.width, height: screen.frame.height
+        ) : nil
         updateWallpaper(for: screen)
     }
 
@@ -170,6 +185,11 @@ final class DeckWindowController {
 
         let events: [(NSEvent.EventTypeMask, (NSEvent) -> NSEvent?)] = [
             (.keyDown, { [weak self] in self?.handleKey($0) }),
+            (.leftMouseDown, { [weak self] event in
+                // AppKit may cancel on the source icon without entering any drop delegate.
+                if let self, self.store.draggingItemID != nil { self.store.clearDragState() }
+                return event
+            }),
             ([.scrollWheel, .swipe], { [weak self] in
                 self?.handleScroll($0)
                 return $0
@@ -227,6 +247,10 @@ final class DeckWindowController {
 
     private func handleScroll(_ event: NSEvent) {
         guard window.isKeyWindow, store.isPaged, store.pageCount > 1 else { return }
+        if store.draggingItemID != nil {
+            guard NSEvent.pressedMouseButtons & 1 == 0 else { return }
+            store.clearDragState()
+        }
         if event.type == .swipe {
             if event.deltaX != 0 { store.setPage(store.currentPage + (event.deltaX < 0 ? 1 : -1)) }
             return

@@ -40,7 +40,7 @@ enum DesktopBackdrop {
                                   width: vImagePixelCount(width), rowBytes: work.bytesPerRow)
         var output = vImage_Buffer(data: resultData, height: vImagePixelCount(height),
                                    width: vImagePixelCount(width), rowBytes: result.bytesPerRow)
-        let kernel = UInt32(max(1, Int(Double(min(width, height)) * 0.15)) | 1)
+        let kernel = UInt32(max(1, Int(Double(min(width, height)) * 0.105)) | 1)
         for _ in 0..<3 {
             let status = vImageBoxConvolve_ARGB8888(
                 &input, &output, nil, 0, 0, kernel, kernel, nil, vImage_Flags(kvImageEdgeExtend)
@@ -48,7 +48,18 @@ enum DesktopBackdrop {
             guard status == kvImageNoError else { return thumbnail }
             swap(&input, &output)
         }
-        return result.makeImage() ?? thumbnail
+        // Restore saturation lost to the blur at thumbnail resolution. The three passes
+        // leave the blurred RGBA image in result and the spare buffer in work.
+        let saturation: [Int16] = [
+            313, -15, -15,   0,
+            -52, 276, -52,   0,
+             -5,  -5, 323,   0,
+              0,   0,   0, 256
+        ]
+        let status = vImageMatrixMultiply_ARGB8888(
+            &input, &output, saturation, 256, nil, nil, vImage_Flags(kvImageNoFlags)
+        )
+        return (status == kvImageNoError ? work : result).makeImage() ?? thumbnail
     }
 }
 

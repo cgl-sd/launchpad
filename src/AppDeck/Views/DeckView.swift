@@ -11,6 +11,15 @@ struct DeckView: View {
     var body: some View {
         GeometryReader { geometry in
             screen(size: geometry.size)
+                .overlay {
+                    if store.draggingItemID != nil && store.isPaged && store.pageCount > 1 {
+                        HStack(spacing: 0) {
+                            pageEdge(-1)
+                            Spacer()
+                            pageEdge(1)
+                        }
+                    }
+                }
         }
         .background { backdrop }
         .foregroundStyle(ink)
@@ -34,6 +43,18 @@ struct DeckView: View {
         }
     }
 
+    // An insertion at the outermost tile is still a reorder. Only the window
+    // margins can start a timed page turn, once per entry.
+    private func pageEdge(_ direction: Int) -> some View {
+        Color.clear
+            .frame(width: 24)
+            .contentShape(Rectangle())
+            .onDrop(
+                of: [DeckDragPayload.type],
+                delegate: DeckEdgeDropDelegate(direction: direction, store: store)
+            )
+    }
+
     private func screen(size: CGSize) -> some View {
         launcher(size: size)
             .allowsHitTesting(!store.isBrowsingFolder)
@@ -53,7 +74,7 @@ struct DeckView: View {
             if store.isBrowsingFolder, let folder = store.openFolder {
                 let size = geometry.size
                 let anchor = anchors[folder.id].map { geometry[$0] }
-                Color.black.opacity(0.19)
+                Color.black.opacity(0.10)
                     .ignoresSafeArea()
                     .onTapGesture { store.openFolderID = nil }
                     .onDrop(
@@ -105,15 +126,6 @@ struct DeckView: View {
             DeckGrid(store: store, metrics: metrics, accent: accent)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .offset(x: fullscreen ? -1 : 0)
-                .background {
-                    Color.clear
-                        .contentShape(Rectangle())
-                        .onTapGesture(perform: closeFromBackground)
-                }
-                .simultaneousGesture(
-                    pageDragGesture(in: available.width),
-                    including: store.isPaged && store.pageCount > 1 ? .all : .none
-                )
             Group {
                 if !store.isBrowsingFolder { DeckPagination(store: store) }
             }
@@ -126,18 +138,21 @@ struct DeckView: View {
 
     private var backdrop: some View {
         ZStack {
-            if let wallpaper = store.desktopWallpaper, store.options.useDesktopWallpaper, !store.options.frostedBackground {
-                GeometryReader { geometry in
-                    Image(decorative: wallpaper, scale: 1)
-                        .resizable()
-                        .scaledToFill()
-                        .frame(width: geometry.size.width, height: geometry.size.height)
-                        .clipped()
-                        .opacity(store.options.wallpaperOpacity)
+            if store.options.useDesktopWallpaper && !store.options.frostedBackground {
+                if let wallpaper = store.desktopWallpaper {
+                    GeometryReader { geometry in
+                        let frame = store.wallpaperFrame ?? CGRect(origin: .zero, size: geometry.size)
+                        Image(decorative: wallpaper, scale: 1)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: frame.width, height: frame.height)
+                            .position(x: frame.midX, y: frame.midY)
+                            .opacity(store.options.wallpaperOpacity)
+                    }
+                    .clipped()
                 }
                 Color.black.opacity(store.options.wallpaperDimming)
             } else {
-                if store.options.frostedBackground { FrostedBackdrop() }
                 LinearGradient(
                     colors: [Color(red: 0.08, green: 0.14, blue: 0.22), Color(red: 0.047, green: 0.071, blue: 0.12)],
                     startPoint: .topLeading, endPoint: .bottomTrailing
@@ -153,54 +168,6 @@ struct DeckView: View {
     private func closeFromBackground() {
         if store.options.clickOutsideToClose { store.dismiss?() }
     }
-
-    private func pageDragGesture(in width: CGFloat) -> some Gesture {
-        DragGesture(minimumDistance: 10)
-            .onChanged { value in
-                guard !store.isRenamingFolder, store.draggingItemID == nil else { return }
-                let dx = value.translation.width
-                guard abs(dx) >= abs(value.translation.height) * 0.65 else { return }
-                let raw = dx / max(300, width * 0.70)
-                let atEdge = (dx > 0 && store.currentPage == 0)
-                    || (dx < 0 && store.currentPage == store.pageCount - 1)
-                store.swipeOffset = atEdge
-                    ? min(max(raw * 0.32, -0.11), 0.11)
-                    : min(max(raw, -0.96), 0.96)
-            }
-            .onEnded { value in
-                guard !store.isRenamingFolder, store.draggingItemID == nil else {
-                    store.swipeOffset = 0
-                    return
-                }
-                let dx = value.translation.width
-                let predicted = value.predictedEndTranslation.width
-                let horizontal = abs(dx) >= abs(value.translation.height) * 0.65
-                    || abs(predicted) >= abs(value.predictedEndTranslation.height) * 0.65
-                let page = store.currentPage
-                let atEdge = (dx > 0 && page == 0) || (dx < 0 && page == store.pageCount - 1)
-                let reachedDistance = abs(dx) >= max(46, width * 0.12)
-                let projected = abs(predicted) >= max(110, width * 0.24)
-                let flick = (dx < 0 && predicted < -90) || (dx > 0 && predicted > 90)
-                let advance = horizontal && !atEdge && (reachedDistance || projected || flick)
-                withAnimation(reduceMotion ? nil : .snappy(duration: 0.28, extraBounce: 0)) {
-                    if advance { store.setPage(page + (dx < 0 ? 1 : -1)) }
-                    store.swipeOffset = 0
-                }
-            }
-    }
-
-}
-
-private struct FrostedBackdrop: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let view = NSVisualEffectView()
-        view.material = .hudWindow
-        view.blendingMode = .behindWindow
-        view.state = .active
-        return view
-    }
-
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
 }
 
 extension Notification.Name {

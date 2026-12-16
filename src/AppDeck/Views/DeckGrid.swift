@@ -26,27 +26,17 @@ struct DeckGrid: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .contentShape(Rectangle())
-        .simultaneousGesture(
-            SpatialTapGesture(coordinateSpace: .local)
-                .onEnded { value in
-                    guard !folder, isActive, isPaged, store.options.clickOutsideToClose,
-                          !store.isRenamingFolder else { return }
-                    let start = min(page * metrics.capacity, items.count)
-                    let end = min(start + metrics.capacity, items.count)
-                    if !hitsVisibleTile(value.location, visibleCount: end - start) {
-                        store.dismiss?()
-                    }
-                },
-            including: (!folder && isActive && isPaged) ? .all : .none
-        )
+        // Only presses that miss the icon should be eligible to turn the page.
         .background {
             GeometryReader { geometry in
                 Color.clear
                     .contentShape(Rectangle())
-                    .onDrop(
-                        of: [DeckDragPayload.type],
-                        delegate: DeckGridEdgeDropDelegate(width: geometry.size.width, store: store)
+                    .onTapGesture {
+                        if !folder, isActive, store.options.clickOutsideToClose { store.dismiss?() }
+                    }
+                    .gesture(
+                        pageDragGesture(in: geometry.size.width),
+                        including: isActive && isPaged && count > 1 ? .all : .subviews
                     )
             }
         }
@@ -81,14 +71,39 @@ struct DeckGrid: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private func hitsVisibleTile(_ point: CGPoint, visibleCount: Int) -> Bool {
-        guard visibleCount > 0,
-              point.x >= 0, point.x <= metrics.tileWidth * CGFloat(metrics.columns),
-              point.y >= 0 else { return false }
-        let row = Int(point.y / max(1, metrics.rowHeight))
-        let column = Int(point.x / max(1, metrics.tileWidth))
-        guard row < metrics.rows, column < metrics.columns else { return false }
-        return row * metrics.columns + column < visibleCount
+    private func pageDragGesture(in width: CGFloat) -> some Gesture {
+        DragGesture(minimumDistance: 10)
+            .onChanged { value in
+                guard !store.isRenamingFolder, store.draggingItemID == nil else { return }
+                let dx = value.translation.width
+                guard abs(dx) >= abs(value.translation.height) * 0.65 else { return }
+                let raw = dx / max(300, width * 0.70)
+                let atEdge = (dx > 0 && store.currentPage == 0)
+                    || (dx < 0 && store.currentPage == store.pageCount - 1)
+                store.swipeOffset = atEdge
+                    ? min(max(raw * 0.32, -0.11), 0.11)
+                    : min(max(raw, -0.96), 0.96)
+            }
+            .onEnded { value in
+                guard !store.isRenamingFolder, store.draggingItemID == nil else {
+                    store.swipeOffset = 0
+                    return
+                }
+                let dx = value.translation.width
+                let predicted = value.predictedEndTranslation.width
+                let horizontal = abs(dx) >= abs(value.translation.height) * 0.65
+                    || abs(predicted) >= abs(value.predictedEndTranslation.height) * 0.65
+                let page = store.currentPage
+                let atEdge = (dx > 0 && page == 0) || (dx < 0 && page == store.pageCount - 1)
+                let reachedDistance = abs(dx) >= max(46, width * 0.12)
+                let projected = abs(predicted) >= max(110, width * 0.24)
+                let flick = (dx < 0 && predicted < -90) || (dx > 0 && predicted > 90)
+                let advance = horizontal && !atEdge && (reachedDistance || projected || flick)
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.28, extraBounce: 0)) {
+                    if advance { store.setPage(page + (dx < 0 ? 1 : -1)) }
+                    store.swipeOffset = 0
+                }
+            }
     }
 
     private func pagedGrid(_ items: [DeckItem], page: Int, count: Int) -> some View {
@@ -120,15 +135,12 @@ struct DeckGrid: View {
         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 0), count: metrics.columns), spacing: 0) {
             ForEach(Array(items.enumerated()), id: \.element.id) { offset, item in
                 let index = items.startIndex + offset
-                let column = offset % metrics.columns
                 DeckTile(
                     item: item,
                     height: metrics.rowHeight,
                     iconSize: metrics.iconSize,
                     tileWidth: metrics.tileWidth,
-                    column: column,
-                    columns: metrics.columns,
-                    canMerge: !folder,
+                    inFolder: folder,
                     isSelected: isActive && (store.selectedIndex == index
                         || (store.isSearching && store.selectedIndex == nil && index == 0)),
                     accent: accent,

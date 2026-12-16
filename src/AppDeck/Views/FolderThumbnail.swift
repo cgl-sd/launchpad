@@ -43,11 +43,9 @@ struct FolderThumbnail: View {
     var body: some View {
         let miniature = size * 0.222
         let spacing = size * 0.03165
-        let shape = RoundedRectangle(cornerRadius: size * 0.23)
         let preview = apps.prefix(Self.capacity)
-        DeckGlassSurface(radius: size * 0.23)
-            .allowsHitTesting(false)
-            .overlay { shape.strokeBorder(.white.opacity(0.12)) }
+        FolderGlassSurface(radius: size * 0.23)
+            .padding(1)
             .overlay {
                 if preview.isEmpty {
                     Image(systemName: "folder").foregroundStyle(accent)

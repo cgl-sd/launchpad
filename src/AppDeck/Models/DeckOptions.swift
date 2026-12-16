@@ -153,12 +153,12 @@ struct DeckOptions: Codable {
     }
 
     var wallpaperDimming: Double {
-        get { wallpaperDim ?? 0.19 }
+        get { wallpaperDim ?? 0.24 }
         set { wallpaperDim = newValue }
     }
 
     var wallpaperOpacity: Double {
-        get { wallpaperOpacityAmount ?? 0.86 }
+        get { wallpaperOpacityAmount ?? 0.97 }
         set { wallpaperOpacityAmount = newValue }
     }
 }

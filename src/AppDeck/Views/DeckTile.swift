@@ -5,9 +5,7 @@ struct DeckTile: View {
     let height: CGFloat
     let iconSize: CGFloat
     let tileWidth: CGFloat
-    let column: Int
-    let columns: Int
-    let canMerge: Bool
+    let inFolder: Bool
     let isSelected: Bool
     let accent: Color
     let store: DeckStore
@@ -24,22 +22,29 @@ struct DeckTile: View {
 
     private var tile: some View {
         VStack(spacing: 5) {
-            Button {
-                store.activate(item)
-            } label: {
-                DeckArtwork(item: item, size: iconSize, accent: accent)
-                    .frame(width: iconSize, height: iconSize)
-                    .scaleEffect(hovering == .inside ? 1.055 : 1)
-                    .offset(x: hovering == .before ? 5 : (hovering == .after ? -5 : 0))
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .deckDraggable(enabled: store.canArrange) {
-                store.beginDragging(item.id)
-                return DeckDragPayload.provider(for: item.id)
-            }
-            .accessibilityLabel(item.name)
-            .accessibilityAddTraits(isSelected ? .isSelected : [])
+            // A plain Button consumes the press before macOS can start an icon drag.
+            DeckArtwork(item: item, size: iconSize, accent: accent)
+                .frame(width: iconSize, height: iconSize)
+                .opacity(mergePreview == nil ? 1 : 0)
+                .overlay {
+                    if let apps = mergePreview {
+                        FolderThumbnail(apps: apps, size: iconSize, accent: accent)
+                            .transition(.scale.combined(with: .opacity))
+                            .allowsHitTesting(false)
+                    }
+                }
+                .scaleEffect(hovering == .inside ? 1.055 : 1)
+                .offset(x: hovering == .before ? 5 : (hovering == .after ? -5 : 0))
+                .contentShape(Rectangle())
+                .onTapGesture { store.activate(item) }
+                .deckDraggable(enabled: store.canArrange) {
+                    store.beginDragging(item.id)
+                    return DeckDragPayload.provider(for: item.id)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(item.name)
+                .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : .isButton)
+                .accessibilityAction { store.activate(item) }
 
             if store.options.showNames {
                 Text(item.name)
@@ -47,6 +52,7 @@ struct DeckTile: View {
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .padding(.horizontal, 6)
+                    .offset(y: inFolder ? 8 : 0)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -54,11 +60,11 @@ struct DeckTile: View {
         .frame(maxWidth: .infinity)
         .frame(height: height - 5)
         .background(
-            (isSelected || hovering == .inside) ? accent.opacity(0.12) : .clear,
+            isSelected ? accent.opacity(0.12) : .clear,
             in: RoundedRectangle(cornerRadius: 14)
         )
         .overlay {
-            if isSelected || hovering == .inside {
+            if isSelected {
                 RoundedRectangle(cornerRadius: 14).strokeBorder(accent.opacity(0.52))
                     .allowsHitTesting(false)
             }
@@ -76,8 +82,7 @@ struct DeckTile: View {
         .onDrop(
             of: [DeckDragPayload.type],
             delegate: DeckTileDropDelegate(
-                item: item, tileWidth: tileWidth, canMerge: canMerge,
-                column: column, columns: columns, store: store
+                item: item, tileWidth: tileWidth, iconFrame: iconFrame, canMerge: !inFolder, store: store
             )
         )
         .contextMenu { contextMenu }
@@ -85,6 +90,21 @@ struct DeckTile: View {
             reduceMotion ? nil : .snappy(duration: 0.22, extraBounce: 0.16),
             value: hovering
         )
+    }
+
+    private var iconFrame: CGRect {
+        let labelHeight: CGFloat = store.options.showNames ? 20 : 0
+        return CGRect(
+            x: (tileWidth - iconSize) / 2,
+            y: (height - 5 - iconSize - labelHeight) / 2,
+            width: iconSize, height: iconSize
+        )
+    }
+
+    private var mergePreview: [InstalledApp]? {
+        guard hovering == .inside, case .app(let target) = item,
+              let source = store.apps.first(where: { $0.id == store.draggingItemID }) else { return nil }
+        return [target, source]
     }
 
     private var hovering: DeckStore.DropPosition? {
