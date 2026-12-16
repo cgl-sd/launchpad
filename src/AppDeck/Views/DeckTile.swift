@@ -24,15 +24,15 @@ struct DeckTile: View {
         }
         let isPressed = store.pressedItemID == item.id
         let isLaunching = store.launchingItemID == item.id
-        let searching = store.isSearching
-        let highlightPadding = searching ? metrics.searchHighlightPadding(showNames: store.options.showNames) : 0
+        // Reserve the same space on every tile so selection never shifts a label.
+        let highlightPadding = metrics.selectionPadding(showNames: store.options.showNames)
 
         VStack(spacing: 5) {
             artwork
                 .frame(width: iconSize, height: iconSize)
                 .scaleEffect(isLaunching ? 0.90 : (isPressed ? 0.94 : (isMerging ? mergeScale : 1)))
                 .background {
-                    if searching && isSelected {
+                    if isSelected {
                         RoundedRectangle(cornerRadius: iconSize * 0.34, style: .continuous)
                             .fill(.black.opacity(0.38))
                             .padding(-highlightPadding)
@@ -83,16 +83,6 @@ struct DeckTile: View {
             }
         }
         .frame(width: metrics.tileWidth, height: metrics.rowHeight - 5)
-        .background(
-            isSelected && !searching ? accent.opacity(0.12) : .clear,
-            in: RoundedRectangle(cornerRadius: 14)
-        )
-        .overlay {
-            if isSelected && !searching {
-                RoundedRectangle(cornerRadius: 14).strokeBorder(accent.opacity(0.52))
-                    .allowsHitTesting(false)
-            }
-        }
         .opacity(isHiddenForDrag ? 0 : 1)
         .allowsHitTesting(!isHiddenForDrag)
         .modifier(TileMenu(item: item, pageIndex: pageIndex, pageCount: pageCount, store: store))

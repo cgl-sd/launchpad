@@ -663,7 +663,7 @@ final class DeckWindowController {
         metrics: DeckGridMetrics,
         inFolder: Bool
     ) -> (item: DeckItem, slot: Int, iconCenter: CGPoint, iconSize: CGFloat)? {
-        let labelOffset = store.isSearching ? metrics.searchHighlightPadding(showNames: true) : 0
+        let labelOffset = inFolder ? 6 : 1 + metrics.selectionPadding(showNames: true)
         for (slot, item) in slice.enumerated() {
             let center = DeckDragSession.slotIconCenter(
                 slot: slot,
@@ -684,7 +684,7 @@ final class DeckWindowController {
             if store.options.showNames {
                 let labelHit = CGRect(
                     x: center.x - metrics.tileWidth * 0.44,
-                    y: center.y + half + (inFolder ? 6 : 1 + labelOffset),
+                    y: center.y + half + labelOffset,
                     width: metrics.tileWidth * 0.88,
                     height: 22
                 )
