@@ -25,19 +25,24 @@ final class DeckWindowController {
         contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true
     )
     private var dockBackdrop: NSWindow?
+    private var hasLauncherView = false
     private var previousApp: NSRunningApplication?
     private var previousPresentation: NSApplication.PresentationOptions?
     private var monitors: [Any] = []
     private var observers: [NSObjectProtocol] = []
     private var pointerState: PointerInteraction = .idle
     private var wheelTravel: CGFloat = 0
-    private var wheelDidTurn = false
     private var lastWheelTime: TimeInterval = 0
     private var swipeVelocity: CGFloat = 0
+    private var scrollEndTask: Task<Void, Never>?
+    private var trackpadPage: Int?
+    private var trackpadCount = 0
     private var wallpaperURL: URL?
     private var wallpaperTask: Task<Void, Never>?
 
     init() {
+        store.swipe.window = window
+        window.handleScroll = { [weak self] event in self?.handleScroll(event) == true }
         window.title = "Launchpad"
         window.isReleasedWhenClosed = false
         window.isRestorable = false
@@ -65,10 +70,10 @@ final class DeckWindowController {
         if store.isClosing {
             store.isClosing = false
             window.ignoresMouseEvents = false
-            withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.90)) {
+            withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.20)) {
                 store.isPresented = true
             }
-            fadeWindows(to: 1, duration: reduceMotion ? 0.10 : 0.24)
+            fadeWindows(to: 1, duration: reduceMotion ? 0.09 : 0.16)
             return
         }
         guard !window.isVisible else { return }
@@ -77,7 +82,10 @@ final class DeckWindowController {
         store.prepareToShow()
         pointerState = .idle
         let presentation = store.showCount
-        window.contentView = Self.contentView(for: store)
+        if !hasLauncherView {
+            window.contentView = Self.contentView(for: store)
+            hasLauncherView = true
+        }
         installEventMonitors()
         NSApp.activate()
         previousPresentation = NSApp.presentationOptions
@@ -96,10 +104,10 @@ final class DeckWindowController {
                 NotificationCenter.default.post(name: .blurDeckSearch, object: nil)
             }
             let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            withAnimation(reduced ? .easeOut(duration: 0.12) : .spring(response: 0.28, dampingFraction: 0.90)) {
+            withAnimation(reduced ? .easeOut(duration: 0.12) : .easeOut(duration: 0.20)) {
                 self.store.isPresented = true
             }
-            self.fadeWindows(to: 1, duration: reduced ? 0.10 : 0.24)
+            self.fadeWindows(to: 1, duration: reduced ? 0.09 : 0.16)
         }
     }
 
@@ -154,7 +162,7 @@ final class DeckWindowController {
         let fullFrame = Self.fullScreenFrame(
             screenFrame: screen.frame, visibleFrame: screen.visibleFrame, hideDock: store.options.hideDock
         )
-        window.setFrame(fullFrame, display: window.isVisible)
+        if window.frame != fullFrame { window.setFrame(fullFrame, display: window.isVisible) }
         // Match the desktop crop even when a visible Dock shortens or shifts the window.
         store.wallpaperFrame = CGRect(
             x: screen.frame.minX - fullFrame.minX, y: fullFrame.maxY - screen.frame.maxY,
@@ -283,15 +291,21 @@ final class DeckWindowController {
         pointerState = .idle
         store.pressedItemID = nil
         store.clearDragState()
+        store.swipe.reset()
         wallpaperTask?.cancel()
         wallpaperTask = nil
         dockBackdrop?.orderOut(nil)
         dockBackdrop = nil
         window.orderOut(nil)
-        window.contentView = nil
+        // Reuse the neutral home grid on the next invocation. A transient
+        // editor, search, or folder needs a fresh view and focus state.
+        if store.openFolderID != nil || store.morphingFolderID != nil || !store.query.isEmpty {
+            window.contentView = nil
+            hasLauncherView = false
+        }
+        store.isPresented = false
         store.isClosing = false
         window.ignoresMouseEvents = false
-        window.setContentSize(NSSize(width: 1, height: 1))
         removeEventMonitors()
         if let previousPresentation {
             NSApp.presentationOptions = previousPresentation
@@ -302,6 +316,9 @@ final class DeckWindowController {
     }
 
     private func removeEventMonitors() {
+        scrollEndTask?.cancel()
+        scrollEndTask = nil
+        trackpadPage = nil
         for monitor in monitors { NSEvent.removeMonitor(monitor) }
         monitors.removeAll()
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
@@ -311,7 +328,6 @@ final class DeckWindowController {
     private func installEventMonitors() {
         removeEventMonitors()
         wheelTravel = 0
-        wheelDidTurn = false
         lastWheelTime = 0
         swipeVelocity = 0
         pointerState = .idle
@@ -331,16 +347,12 @@ final class DeckWindowController {
 
         let events: [(NSEvent.EventTypeMask, (NSEvent) -> NSEvent?)] = [
             (.keyDown, { [weak self] in self?.handleKey($0) }),
-            (.leftMouseDown, { [weak self] in self?.handleLeftMouseDown($0) }),
+            ([.leftMouseDown, .rightMouseDown], { [weak self] in self?.handleMouseDown($0) }),
             (.leftMouseDragged, { [weak self] in self?.handleLeftMouseDragged($0) }),
             (.leftMouseUp, { [weak self] in self?.handleLeftMouseUp($0) }),
             (.mouseMoved, { [weak self] event in
                 self?.recoverReleasedDragIfNeeded()
                 return event
-            }),
-            ([.scrollWheel, .swipe], { [weak self] in
-                self?.handleScroll($0)
-                return $0
             })
         ]
         for (mask, handler) in events {
@@ -364,9 +376,21 @@ final class DeckWindowController {
         return CGPoint(x: loc.x, y: height - loc.y)
     }
 
-    private func handleLeftMouseDown(_ event: NSEvent) -> NSEvent? {
+    private func handleMouseDown(_ event: NSEvent) -> NSEvent? {
         guard window.isVisible, !store.isClosing, event.window === window else { return event }
         let pt = deckPoint(for: event)
+
+        if event.type == .rightMouseDown || event.modifierFlags.contains(.control) {
+            guard #available(macOS 14.4, *), store.isPaged, !store.drag.isActive,
+                  !store.isRenamingFolder else { return event }
+            let hit = store.isBrowsingFolder ? hitTestFolderTile(at: pt) : hitTestHomeTile(at: pt)
+            guard let hit, let view = window.contentView else { return event }
+            let menu = NSHostingMenu(rootView: DeckItemMenu(
+                item: hit.item, pageIndex: store.currentPage, pageCount: store.pageCount, store: store
+            ))
+            NSMenu.popUpContextMenu(menu, with: event, for: view)
+            return nil
+        }
 
         // Let the search bar & more button handle clicks natively, and ensure white cursor.
         if !store.isBrowsingFolder && store.searchBarFrame.insetBy(dx: -4, dy: -4).contains(pt) {
@@ -483,6 +507,7 @@ final class DeckWindowController {
                     lastTime: event.timestamp,
                     velocity: 0
                 )
+                store.swipe.begin()
                 updateBlankSwipe(currentX: pt.x, startX: start.x)
             }
             return nil
@@ -569,12 +594,7 @@ final class DeckWindowController {
     private func updateBlankSwipe(currentX: CGFloat, startX: CGFloat) {
         let span = max(300, window.frame.width * 0.62)
         let raw = (currentX - startX) / span
-        store.swipe.isSwiping = true
-        store.swipe.offset = store.rubberBand(
-            raw,
-            atStart: store.currentPage == 0,
-            atEnd: store.currentPage == store.pageCount - 1
-        )
+        store.swipe.track(raw, page: store.currentPage, count: store.pageCount)
     }
 
     private func hitTestHomeTile(at pt: CGPoint) -> (item: DeckItem, slot: Int, iconCenter: CGPoint, iconSize: CGFloat)? {
@@ -720,82 +740,101 @@ final class DeckWindowController {
         return event
     }
 
-    private func handleScroll(_ event: NSEvent) {
-        guard window.isKeyWindow, store.isPaged, store.pageCount > 1, !store.drag.isActive else { return }
+    private func handleScroll(_ event: NSEvent) -> Bool {
+        guard window.isVisible, store.isPaged, !store.isClosing, !store.drag.isActive,
+              case .idle = pointerState else { return false }
         if event.type == .swipe {
-            if event.deltaX != 0 {
-                let step = event.deltaX < 0 ? 1 : -1
-                store.setPage(store.currentPage + step, velocity: CGFloat(step) * 2.2)
-            }
-            return
-        }
-        guard event.momentumPhase.isEmpty else { return }
-        if event.hasPreciseScrollingDeltas && !event.phase.isEmpty {
-            handleTrackpad(event)
-            return
+            guard event.deltaX != 0, trackpadPage == nil else { return false }
+            let step = event.deltaX < 0 ? 1 : -1
+            store.setPage(store.currentPage + step, velocity: CGFloat(step) * 2.2)
+            return true
         }
 
-        if event.phase.contains(.began) || event.timestamp - lastWheelTime > 0.28 {
-            wheelTravel = 0
-            wheelDidTurn = false
+        if event.hasPreciseScrollingDeltas || !event.phase.isEmpty || !event.momentumPhase.isEmpty {
+            handleTrackpad(dx: event.scrollingDeltaX, phase: event.phase,
+                           momentum: event.momentumPhase, time: event.timestamp)
+            return true
         }
-        lastWheelTime = event.timestamp
-        guard !wheelDidTurn else { return }
+
+        // Discrete mouse wheel notches are separate from two-finger scrolling.
         let dx = event.scrollingDeltaX
         let dy = event.scrollingDeltaY
-        let delta = event.hasPreciseScrollingDeltas ? dx : (abs(dx) >= abs(dy) ? dx : dy)
-        if event.hasPreciseScrollingDeltas && abs(dx) < abs(dy) * 0.85 { return }
-
-        wheelTravel += delta
-        let threshold: CGFloat = event.hasPreciseScrollingDeltas ? 28 : 1
-        guard abs(wheelTravel) >= threshold else { return }
-        let step = wheelTravel < 0 ? 1 : -1
-        store.setPage(store.currentPage + step, velocity: CGFloat(step) * 2.0)
-        wheelDidTurn = true
+        let delta = abs(dx) >= abs(dy) ? dx : dy
+        if delta != 0 && event.timestamp - lastWheelTime > 0.16 {
+            let step = delta < 0 ? 1 : -1
+            store.setPage(store.currentPage + step, velocity: CGFloat(step) * 2)
+            lastWheelTime = event.timestamp
+        }
+        return true
     }
 
-    private func handleTrackpad(_ event: NSEvent) {
-        let phase = event.phase
-        let pageSpan = max(300, window.frame.width * 0.62)
-        if phase.contains(.began) {
-            wheelTravel = 0
-            swipeVelocity = 0
-            lastWheelTime = event.timestamp
-            store.swipe.isSwiping = true
-        }
-
-        if phase.contains(.ended) || phase.contains(.cancelled) {
-            let quickFlick = abs(wheelTravel) > 10
-                && abs(swipeVelocity) > 180
-                && wheelTravel * swipeVelocity > 0
-                && event.timestamp - lastWheelTime < 0.14
-            let farEnough = abs(store.swipe.offset) > 0.14
-            let step = wheelTravel < 0 ? 1 : -1
-            let pageVelocity = min(max(-swipeVelocity / pageSpan, -6.5), 6.5)
-            if !phase.contains(.cancelled), farEnough || quickFlick {
-                store.setPage(store.currentPage + step, velocity: pageVelocity)
-            } else {
-                store.cancelSwipe(velocity: pageVelocity)
-            }
-            wheelTravel = 0
+    // AppKit delivers two-finger motion as scrollWheel, including on systems
+    // where the separate swipe gesture is reserved for switching Spaces.
+    func handleTrackpad(dx: CGFloat, phase: NSEvent.Phase, momentum: NSEvent.Phase, time: TimeInterval) {
+        guard momentum.isEmpty else {
+            // A momentum stream can begin without a separate ended event.
+            // Continue the release only once, never turn an extra page.
+            if trackpadPage != nil { finishTrackpad(cancelled: false, time: time) }
             return
         }
-
-        let dx = event.scrollingDeltaX
-        guard dx != 0, abs(dx) >= abs(event.scrollingDeltaY) * 0.80 || abs(wheelTravel) > 16 else { return }
-        let interval = max(event.timestamp - lastWheelTime, 0.004)
-        swipeVelocity = 0.55 * swipeVelocity + 0.45 * dx / interval
-        lastWheelTime = event.timestamp
-        wheelTravel += dx
-
-        let raw = wheelTravel / pageSpan
-        store.swipe.isSwiping = true
-        store.swipe.offset = store.rubberBand(
-            raw,
-            atStart: store.currentPage == 0,
-            atEnd: store.currentPage == store.pageCount - 1
-        )
+        if phase.contains(.cancelled) {
+            finishTrackpad(cancelled: true, time: time)
+            return
+        }
+        if phase.contains(.began) || phase.contains(.changed) {
+            scrollEndTask?.cancel()
+            scrollEndTask = nil
+        }
+        if dx != 0 {
+            if trackpadPage == nil || phase.contains(.began) || !store.swipe.isSwiping {
+                trackpadPage = store.currentPage
+                trackpadCount = store.pageCount
+                wheelTravel = 0
+                swipeVelocity = 0
+                lastWheelTime = time - 1.0 / 60
+                store.swipe.begin()
+            }
+            let dt = max(time - lastWheelTime, 0.004)
+            let weight = 1 - exp(-dt / 0.032)
+            swipeVelocity += weight * (dx / dt - swipeVelocity)
+            lastWheelTime = time
+            wheelTravel += dx
+            let span = max(300, window.frame.width * 0.62)
+            if let page = trackpadPage {
+                store.swipe.track(wheelTravel / span, page: page, count: trackpadCount)
+            }
+        }
+        if phase.contains(.ended) {
+            finishTrackpad(cancelled: false, time: time)
+        } else if phase.isEmpty, trackpadPage != nil {
+            // Precise wheels and some drivers omit phase flags entirely.
+            scrollEndTask?.cancel()
+            scrollEndTask = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(65))
+                guard !Task.isCancelled else { return }
+                self?.finishTrackpad(cancelled: false, time: time)
+            }
+        }
     }
+
+    private func finishTrackpad(cancelled: Bool, time: TimeInterval) {
+        scrollEndTask?.cancel()
+        scrollEndTask = nil
+        guard let page = trackpadPage else { return }
+        trackpadPage = nil
+        guard store.swipe.isSwiping else { return }
+        let span = max(300, window.frame.width * 0.62)
+        let speed = time - lastWheelTime < 0.10 ? -swipeVelocity / span : 0
+        let travel = -store.swipe.offset
+        let projected = travel + min(max(speed * 0.16, -0.45), 0.45)
+        let flick = abs(wheelTravel) >= 10 && abs(speed) >= 0.32 && travel * speed > 0
+        if !cancelled && (abs(projected) >= 0.20 || flick) {
+            store.setPage(page + (projected > 0 ? 1 : -1), velocity: speed)
+        } else {
+            store.cancelSwipe(velocity: speed)
+        }
+    }
+
 }
 
 private struct DockBackdrop: View {
@@ -815,6 +854,15 @@ private struct DockBackdrop: View {
 }
 
 private final class DeckWindow: NSWindow {
+    var handleScroll: ((NSEvent) -> Bool)?
+
+    override func sendEvent(_ event: NSEvent) {
+        if (event.type == .scrollWheel || event.type == .swipe), handleScroll?(event) == true {
+            return
+        }
+        super.sendEvent(event)
+    }
+
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
 

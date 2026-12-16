@@ -50,6 +50,9 @@ final class DeckDragSession {
     var folderMetrics: DeckGridMetrics?
 
     @ObservationIgnored private var candidateMergeID: String?
+    @ObservationIgnored private var pendingInsertion: (page: Int, slot: Int)?
+    @ObservationIgnored private var insertionDistance: CGFloat = .infinity
+    @ObservationIgnored private var insertionTask: Task<Void, Never>?
     @ObservationIgnored private var mergeTask: Task<Void, Never>?
     @ObservationIgnored private var edgeTask: Task<Void, Never>?
     @ObservationIgnored private var settleTask: Task<Void, Never>?
@@ -126,7 +129,12 @@ final class DeckDragSession {
 
     func end(store: DeckStore, reduceMotion: Bool) {
         guard phase == .dragging, let item else { return }
+        let insertion = pendingInsertion
         cancelHoverTasks()
+        if let insertion {
+            previewPage = insertion.page
+            previewSlot = insertion.slot
+        }
 
         if inFolder {
             endFolderDrag(item: item, store: store, reduceMotion: reduceMotion)
@@ -287,128 +295,89 @@ final class DeckDragSession {
 
         updateEdgeTurn(direction: newEdge, store: store)
         if newEdge != 0 {
+            clearInsertion()
             clearMergeCandidate()
             return
         }
 
         guard let metrics = homeMetrics, homeGridFrame.width > 0 else { return }
-        let page = store.currentPage
-        let ranges = store.activeRanges
-        let pageItems: [DeckItem] = ranges.indices.contains(page)
-            ? Array(store.homeItems[ranges[page]])
-            : []
-        let filtered = pageItems.filter { $0.id != item.id }
-        let maxSlot = min(filtered.count, metrics.capacity - 1)
+        let items = store.homeItems
+        let ranges = store.pageRanges(for: items, capacity: metrics.capacity, home: true)
+        let page = min(max(0, store.page), ranges.count - 1 + (store.pendingPage ? 1 : 0))
+        let slice = ranges.indices.contains(page) ? items[ranges[page]] : items[0..<0]
+        let count = slice.count - (slice.contains { $0.id == item.id } ? 1 : 0)
+        let maxSlot = min(count, metrics.capacity - 1)
+        let layout = homeVisualLayout(for: slice, pageIndex: page, capacity: metrics.capacity)
 
-        // Compute exact icon-rect overlap ratio against every visible neighbor on this page.
-        let layout = homeVisualLayout(for: pageItems[...], pageIndex: page, capacity: metrics.capacity)
-        let iconSide = metrics.iconSize
-        let iconArea = max(1, iconSide * iconSide)
-        let dragRect = CGRect(
-            x: center.x - iconSide / 2,
-            y: center.y - iconSide / 2,
-            width: iconSide,
-            height: iconSide
+        // Use the visual center of the dragged icon, independent of its scale,
+        // grab point and label. A candidate stays put while we approach it.
+        let first = Self.slotIconCenter(
+            slot: 0, in: homeGridFrame, metrics: metrics, showNames: store.options.showNames
         )
+        let x = (center.x - first.x) / metrics.tileWidth
+        let y = (center.y - first.y) / metrics.rowHeight
+        let col = min(max(0, Int(x.rounded())), metrics.columns - 1)
+        let row = min(max(0, Int(y.rounded())), metrics.rows - 1)
+        let slot = row * metrics.columns + col
+        let dx = (x - CGFloat(col)) * metrics.tileWidth
+        let dy = (y - CGFloat(row)) * metrics.rowHeight
+        let distance = hypot(dx, dy)
+        let target = layout.first { $0.slot == slot && $0.item.id != item.id && !$0.overflow }
+        let pitch = min(metrics.tileWidth, metrics.rowHeight)
+        let radius = min(metrics.iconSize * 0.64, pitch * 0.43)
 
-        var bestMatch: (item: DeckItem, slot: Int, center: CGPoint, overlap: CGFloat)?
-        for entry in layout where entry.item.id != item.id && !entry.overflow {
-            let targetCenter = Self.slotIconCenter(
-                slot: entry.slot,
-                in: homeGridFrame,
-                metrics: metrics,
-                showNames: store.options.showNames
-            )
-            let targetRect = CGRect(
-                x: targetCenter.x - iconSide / 2,
-                y: targetCenter.y - iconSide / 2,
-                width: iconSide,
-                height: iconSide
-            )
-            let inter = dragRect.intersection(targetRect)
-            let ratio: CGFloat = inter.isNull ? 0 : (inter.width * inter.height) / iconArea
-            if ratio > (bestMatch?.overlap ?? 0) {
-                bestMatch = (entry.item, entry.slot, targetCenter, ratio)
-            }
-        }
-
-        let isDraggingApp: Bool
-        if case .app = item { isDraggingApp = true } else { isDraggingApp = false }
-
-        // 1. Heavy overlap (>= 52% area, or >= 36% hysteresis once active) => MERGE.
-        if isDraggingApp, let match = bestMatch {
-            let threshold: CGFloat = (mergeTargetID == match.item.id) ? 0.36 : 0.52
-            if match.overlap >= threshold {
-                scheduleMerge(targetID: match.item.id)
+        if case .app = item, let target {
+            // A small exit band absorbs hand tremor once the halo is visible.
+            let limit = mergeTargetID == target.item.id ? min(radius + 6, pitch * 0.48) : radius
+            if distance <= limit {
+                clearInsertion()
+                scheduleMerge(targetID: target.item.id)
                 return
             }
         }
-
-        // 2. Otherwise (no heavy overlap, or dragging a folder) => REFLOW.
         clearMergeCandidate()
 
-        let localX = center.x - homeGridFrame.minX
-        let localY = center.y - homeGridFrame.minY
-        let col = min(max(0, Int(floor(localX / max(1, metrics.tileWidth)))), metrics.columns - 1)
-        let row = min(max(0, Int(floor(localY / max(1, metrics.rowHeight)))), metrics.rows - 1)
-        let rawSlot = row * metrics.columns + col
-        let currentSlot = (previewPage == page ? previewSlot : nil)
+        // Between icons reserve an insertion gap. The destination is the
+        // touched slot on this page, or its near/far side on a new page.
+        let entering = previewPage != page || previewSlot == nil
+        let after = entering && target != nil && dx > 0
+        let insertion = min(slot + (after ? 1 : 0), maxSlot)
+        scheduleInsertion(page: page, slot: insertion, distance: distance)
+    }
 
-        let targetSlot: Int?
-        if let match = bestMatch, match.overlap > 0.04 {
-            // Approaching / partially overlapping a neighbor without >= 52% overlap.
-            let sameRow = currentSlot.map { $0 / metrics.columns == match.slot / metrics.columns } ?? false
-            if let current = currentSlot, sameRow {
-                let skirtingVertically = abs(center.y - match.center.y) > iconSide * 0.42
-                if match.slot > current {
-                    targetSlot = (center.x > match.center.x || skirtingVertically) ? match.slot : current
-                } else if match.slot < current {
-                    targetSlot = (center.x < match.center.x || skirtingVertically) ? match.slot : current
-                } else {
-                    targetSlot = current
-                }
-            } else {
-                // Entering from another row or another page: insert before or after the touched neighbor.
-                let desired = center.x < match.center.x ? match.slot : match.slot + 1
-                targetSlot = min(max(0, desired), maxSlot)
-            }
-        } else if rawSlot >= filtered.count {
-            // Past the last icon on this page -> append at end.
-            targetSlot = maxSlot
-        } else {
-            // In the blank gap between icons.
-            let gapCol = min(max(0, Int(floor(localX / max(1, metrics.tileWidth) + 0.5))), metrics.columns)
-            let gapSlot = min(max(0, row * metrics.columns + gapCol), maxSlot)
-            if let current = currentSlot, current / metrics.columns == row {
-                // Same row: only move if pointer crossed into a different column beyond the current slot.
-                let currentCol = current % metrics.columns
-                let currentTileMinX = CGFloat(currentCol) * metrics.tileWidth
-                let currentTileMaxX = CGFloat(currentCol + 1) * metrics.tileWidth
-                if localX > currentTileMaxX {
-                    targetSlot = min(max(0, rawSlot), maxSlot)
-                } else if localX < currentTileMinX {
-                    targetSlot = min(max(0, rawSlot), maxSlot)
-                } else {
-                    targetSlot = current
-                }
-            } else {
-                targetSlot = gapSlot
-            }
+    private func scheduleInsertion(page: Int, slot: Int, distance: CGFloat) {
+        if previewPage == page && previewSlot == slot {
+            clearInsertion()
+            return
         }
+        // Restart the dwell only on meaningful progress toward the center.
+        // A slow approach must not push the intended merge target away.
+        if pendingInsertion?.page == page, pendingInsertion?.slot == slot,
+           distance >= insertionDistance - 2 { return }
+        clearInsertion()
+        pendingInsertion = (page, slot)
+        insertionDistance = distance
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(180))
+        insertionTask = Task { [weak self] in
+            try? await Task.sleep(until: deadline, clock: .continuous)
+            guard let self, !Task.isCancelled, self.isDragging else { return }
+            self.pendingInsertion = nil
+            self.previewPage = page
+            self.previewSlot = slot
+        }
+    }
 
-        if let targetSlot, previewPage != page || previewSlot != targetSlot {
-            withAnimation(.spring(response: 0.30, dampingFraction: 0.84)) {
-                previewPage = page
-                previewSlot = targetSlot
-            }
-        }
+    private func clearInsertion() {
+        insertionTask?.cancel()
+        insertionTask = nil
+        pendingInsertion = nil
     }
 
     private func scheduleMerge(targetID: String) {
         guard candidateMergeID != targetID else { return }
         clearMergeCandidate()
         candidateMergeID = targetID
-        let deadline = ContinuousClock.now.advanced(by: .milliseconds(85))
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(65))
         mergeTask = Task { [weak self] in
             try? await Task.sleep(until: deadline, clock: .continuous)
             guard let self, !Task.isCancelled, self.phase == .dragging,
@@ -620,6 +589,7 @@ final class DeckDragSession {
     }
 
     private func cancelHoverTasks() {
+        clearInsertion()
         mergeTask?.cancel()
         mergeTask = nil
         edgeTask?.cancel()

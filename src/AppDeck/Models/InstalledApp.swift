@@ -1,6 +1,6 @@
 import Foundation
 
-struct InstalledApp: Identifiable, Sendable {
+struct InstalledApp: Identifiable, Sendable, Equatable, Codable {
     let id: String
     let name: String
     let url: URL
@@ -60,7 +60,7 @@ struct Arrangement: Codable {
     }
 }
 
-enum DeckItem: Identifiable {
+enum DeckItem: Identifiable, Equatable {
     case app(InstalledApp)
     case folder(AppFolder, [InstalledApp])
 

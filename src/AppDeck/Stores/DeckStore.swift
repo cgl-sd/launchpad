@@ -37,6 +37,7 @@ final class DeckStore {
     var query = "" {
         didSet {
             guard query != oldValue else { return }
+            swipe.reset()
             selectedIndex = nil
             searchPage = 0
         }
@@ -47,6 +48,7 @@ final class DeckStore {
     var openFolderID: String? {
         didSet {
             guard openFolderID != oldValue else { return }
+            swipe.reset()
             selectedIndex = nil
             folderPage = 0
         }
@@ -54,16 +56,7 @@ final class DeckStore {
     var folderPage = 0
     var morphingFolderID: String?
     var isRenamingFolder = false
-    var isSwiping: Bool {
-        get { swipe.isSwiping }
-        set { swipe.isSwiping = newValue }
-    }
-    var swipeOffset: CGFloat {
-        get { swipe.offset }
-        set { swipe.offset = newValue }
-    }
     let swipe = DeckSwipeState()
-    private(set) var pageTurnOffset: CGFloat = 0
     let drag = DeckDragSession()
     var pressedItemID: String?
     var searchBarFrame: CGRect = .zero
@@ -198,6 +191,14 @@ final class DeckStore {
         return min(max(requested, 0), pageCount - 1)
     }
 
+    func startCatalog() {
+        if let cached = AppCatalog.cachedApps(sources: options.extraSources) {
+            apps = cached
+            isLoading = false
+        }
+        refresh()
+    }
+
     func refresh(force: Bool = false) {
         guard force || (refreshTask == nil && Date().timeIntervalSince(lastSuccessfulScan) >= 8) else { return }
         refreshTask?.cancel()
@@ -205,7 +206,10 @@ final class DeckStore {
         refreshTask = Task { [weak self] in
             let result = await Task.detached(priority: .userInitiated) { AppCatalog.scan(extraFolders: sources) }.value
             guard !Task.isCancelled else { return }
-            self?.apps = result
+            if self?.apps != result {
+                self?.apps = result
+                Task.detached(priority: .utility) { AppCatalog.save(result, sources: sources) }
+            }
             self?.isLoading = false
             self?.refreshTask = nil
             self?.lastSuccessfulScan = Date()
@@ -226,34 +230,18 @@ final class DeckStore {
         isPresented = false
         isClosing = false
         swipe.reset()
-        pageTurnOffset = 0
         clearDragState()
         if !options.rememberPage { page = 0 }
         showCount += 1
         refresh()
     }
 
-    func rubberBand(_ raw: CGFloat, atStart: Bool, atEnd: Bool) -> CGFloat {
-        if (raw > 0 && atStart) || (raw < 0 && atEnd) {
-            let sign: CGFloat = raw >= 0 ? 1 : -1
-            let mag = abs(raw)
-            return sign * (mag / (1 + mag * 2.8)) * 0.36
-        }
-        return min(max(raw, -1.15), 1.15)
-    }
-
     func setPage(_ newValue: Int, velocity: CGFloat = 0) {
-        let value = min(max(newValue, 0), pageCount - 1)
-        swipe.releaseVelocity = velocity
-        if value == currentPage {
-            swipe.isSwiping = false
-            swipe.offset = 0
-            swipe.cancelToken += 1
-            return
-        }
-        pageTurnOffset = swipe.offset
-        swipe.isSwiping = false
-        swipe.offset = 0
+        let count = pageCount
+        let value = min(max(newValue, 0), count - 1)
+        let previous = currentPage
+        swipe.settle(from: previous, to: value, velocity: velocity)
+        guard previous != value else { return }
         if isSearching {
             searchPage = value
         } else if openFolderID != nil {
@@ -265,10 +253,7 @@ final class DeckStore {
     }
 
     func cancelSwipe(velocity: CGFloat = 0) {
-        swipe.releaseVelocity = velocity
-        swipe.isSwiping = false
-        swipe.offset = 0
-        swipe.cancelToken += 1
+        setPage(currentPage, velocity: velocity)
     }
 
     func moveSelection(_ offset: Int) {
@@ -548,7 +533,7 @@ final class DeckStore {
     func beginDragging(_ id: String) {
         keepDraggingActive()
         cancelDropEdgePaging()
-        swipeOffset = 0
+        swipe.reset()
         dragOriginPage = currentPage
         draggingItemID = id
         updateDropTarget(nil)
@@ -734,20 +719,4 @@ final class DeckStore {
 
 extension Notification.Name {
     static let reopenForLaunchError = Notification.Name("AppDeck.reopenForLaunchError")
-}
-
-/// Isolated swipe state so 120Hz trackpad/mouse swipe deltas only update the
-/// horizontal pager transform without invalidating the tile grid views.
-@MainActor @Observable
-final class DeckSwipeState {
-    var offset: CGFloat = 0
-    var isSwiping = false
-    var releaseVelocity: CGFloat = 0
-    var cancelToken = 0
-
-    func reset() {
-        offset = 0
-        isSwiping = false
-        releaseVelocity = 0
-    }
 }

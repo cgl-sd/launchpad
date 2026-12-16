@@ -3,6 +3,35 @@ import ImageIO
 import SwiftUI
 
 enum AppCatalog {
+    // Only a startup snapshot. Every launch still reconciles against the disk.
+    private struct Snapshot: Codable {
+        let locale: String
+        let sources: [URL]
+        let apps: [InstalledApp]
+    }
+
+    private static var cacheURL: URL? {
+        guard let id = Bundle.main.bundleIdentifier else { return nil }
+        return URL.cachesDirectory.appending(path: id).appending(path: "catalog-v1.json")
+    }
+
+    static func cachedApps(sources: [URL]) -> [InstalledApp]? {
+        guard let url = cacheURL, let data = try? Data(contentsOf: url),
+              let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
+              snapshot.locale == Locale.current.identifier, snapshot.sources == sources,
+              !snapshot.apps.isEmpty, Set(snapshot.apps.map(\.id)).count == snapshot.apps.count,
+              snapshot.apps.allSatisfy({ $0.url.isFileURL && $0.url.pathExtension.lowercased() == "app" })
+        else { return nil }
+        return snapshot.apps
+    }
+
+    static func save(_ apps: [InstalledApp], sources: [URL]) {
+        guard let url = cacheURL, !apps.isEmpty else { return }
+        let snapshot = Snapshot(locale: Locale.current.identifier, sources: sources, apps: apps)
+        try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? JSONEncoder().encode(snapshot).write(to: url, options: .atomic)
+    }
+
     static func scan(extraFolders: [URL] = []) -> [InstalledApp] {
         let homeApplications = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Applications", isDirectory: true)
@@ -71,11 +100,13 @@ enum AppCatalog {
     }
 }
 
-@MainActor
 enum AppIcons {
+    // NSCache supports concurrent reads and writes. Only immutable CGImages
+    // cross threads. Each decoding call owns its image and drawing contexts.
+    private final class ImageCache: NSCache<NSString, CGImage>, @unchecked Sendable {}
     private static let colorSpace = CGColorSpace(name: CGColorSpace.sRGB)!
-    private static let cache: NSCache<NSString, CGImage> = {
-        let cache = NSCache<NSString, CGImage>()
+    private static let cache: ImageCache = {
+        let cache = ImageCache()
         cache.totalCostLimit = 18 * 1024 * 1024
         cache.countLimit = 180
         return cache

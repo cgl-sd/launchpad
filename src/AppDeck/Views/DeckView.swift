@@ -14,13 +14,13 @@ struct DeckView: View {
     private let accent = Color(red: 0.49, green: 0.92, blue: 0.84)
 
     var body: some View {
-        let presented = store.isPresented && !store.isLoading && !store.isClosing
+        let presented = store.isPresented && !store.isLoading
         GeometryReader { geometry in
             let size = geometry.size
             ZStack(alignment: .topLeading) {
                 screen(size: size)
-                    .scaleEffect(presented ? 1.0 : 1.09)
-                    .opacity(presented ? 1.0 : 0.0)
+                    .scaleEffect(presented || reduceMotion ? 1 : 1.055)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.20), value: presented)
 
                 // Floating dragged icon layer sits above pages and open folders.
                 if store.drag.isActive, let dragged = store.drag.item {

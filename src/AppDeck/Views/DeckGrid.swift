@@ -103,19 +103,38 @@ struct DeckGrid: View {
             pageCount: count,
             swipe: store.swipe,
             active: isActive,
-            retainedPage: retained
+            retainedPage: retained,
+            prefetch: { page in
+                guard ranges.indices.contains(page) else { return }
+                let slice = items[ranges[page]]
+                let decoding = Task.detached(priority: .utility) {
+                    for item in slice {
+                        guard !Task.isCancelled else { return }
+                        switch item {
+                        case .app(let app):
+                            _ = AppIcons.image(for: app, miniature: false)
+                        case .folder(_, let members):
+                            for app in members.prefix(9) { _ = AppIcons.image(for: app, miniature: true) }
+                        }
+                    }
+                }
+                await withTaskCancellationHandler {
+                    await decoding.value
+                } onCancel: { decoding.cancel() }
+            }
         ) { index in
             if ranges.indices.contains(index) {
                 DeckPageCanvas(
                     items: items[ranges[index]],
                     pageIndex: index,
+                    pageCount: ranges.count,
                     metrics: metrics,
-                    pageInset: pageInset,
                     folder: folder,
                     isActive: isActive,
                     accent: accent,
                     store: store
                 )
+                .equatable()
                 .padding(.horizontal, pageInset)
             } else {
                 Color.clear.allowsHitTesting(false)
@@ -135,7 +154,7 @@ struct DeckGrid: View {
                         DeckTile(
                             item: item,
                             pageIndex: 0,
-                            slotIndex: offset,
+                            pageCount: 1,
                             height: metrics.rowHeight,
                             iconSize: metrics.iconSize,
                             tileWidth: metrics.tileWidth,
@@ -161,11 +180,19 @@ struct DeckGrid: View {
 
 /// Separate subview for each page's explicit 2D tile canvas so horizontal swipe
 /// transform updates in `DeckPager` do not re-evaluate tile layouts.
-private struct DeckPageCanvas: View {
+private struct DeckPageCanvas: View, Equatable {
+    nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.pageIndex == rhs.pageIndex && lhs.pageCount == rhs.pageCount && lhs.metrics == rhs.metrics &&
+        lhs.folder == rhs.folder &&
+        lhs.isActive == rhs.isActive && lhs.accent == rhs.accent &&
+        lhs.store === rhs.store && lhs.items.startIndex == rhs.items.startIndex &&
+        lhs.items == rhs.items
+    }
+
     let items: ArraySlice<DeckItem>
     let pageIndex: Int
+    let pageCount: Int
     let metrics: DeckGridMetrics
-    let pageInset: CGFloat
     let folder: Bool
     let isActive: Bool
     let accent: Color
@@ -176,29 +203,16 @@ private struct DeckPageCanvas: View {
         let layout = folder
             ? store.drag.folderVisualLayout(for: items)
             : store.drag.homeVisualLayout(for: items, pageIndex: pageIndex, capacity: metrics.capacity)
-        let tileHeight = metrics.rowHeight - 5
         let gridWidth = CGFloat(metrics.columns) * metrics.tileWidth
         let gridHeight = CGFloat(metrics.rows) * metrics.rowHeight
 
         ZStack(alignment: .topLeading) {
             ForEach(layout, id: \.item.tileIdentity) { entry in
                 let globalIndex = items.startIndex + entry.slot
-                let col = entry.slot % max(1, metrics.columns)
-                let row = entry.slot / max(1, metrics.columns)
-                let rawX: CGFloat = entry.overflow
-                    ? gridWidth + pageInset + metrics.tileWidth / 2
-                    : CGFloat(col) * metrics.tileWidth + metrics.tileWidth / 2
-                let rawY: CGFloat = entry.overflow
-                    ? CGFloat(max(0, metrics.rows - 1)) * metrics.rowHeight + tileHeight / 2
-                    : CGFloat(row) * metrics.rowHeight + tileHeight / 2
-                // Snap tile centers to half-point (exact 2x Retina pixel) boundaries for crisp edges.
-                let centerX = (rawX * 2).rounded() / 2
-                let centerY = (rawY * 2).rounded() / 2
-
                 DeckTile(
                     item: entry.item,
                     pageIndex: pageIndex,
-                    slotIndex: entry.slot,
+                    pageCount: pageCount,
                     height: metrics.rowHeight,
                     iconSize: metrics.iconSize,
                     tileWidth: metrics.tileWidth,
@@ -208,20 +222,41 @@ private struct DeckPageCanvas: View {
                     accent: accent,
                     store: store
                 )
-                .position(x: centerX, y: centerY)
-                .opacity(entry.overflow ? 0.55 : 1)
+                .modifier(TilePosition(slot: CGFloat(entry.slot), metrics: metrics))
+                .opacity(entry.overflow ? 0 : 1)
                 .animation(
-                    reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84),
+                    reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.90),
                     value: entry.slot
-                )
-                .animation(
-                    reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84),
-                    value: entry.overflow
                 )
             }
         }
         .frame(width: gridWidth, height: gridHeight, alignment: .topLeading)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+}
+
+/// Interpolate along a row. At a line break the tile leaves through the
+/// trailing edge and reappears at the leading edge of the following row.
+private struct TilePosition: ViewModifier, Animatable {
+    nonisolated var slot: CGFloat
+    let metrics: DeckGridMetrics
+
+    nonisolated var animatableData: CGFloat {
+        get { slot }
+        set { slot = newValue }
+    }
+
+    func body(content: Content) -> some View {
+        let columns = CGFloat(metrics.columns)
+        let index = max(0, slot)
+        let row = floor((index + 0.5) / columns)
+        let column = index - row * columns
+        let edge = min(column + 0.5, columns - column - 0.5)
+        let x = (column + 0.5) * metrics.tileWidth
+        let y = (row + 0.5) * metrics.rowHeight - 2.5
+        content
+            .opacity(min(1, max(0, 2 * edge)))
+            .position(x: (x * 2).rounded() / 2, y: (y * 2).rounded() / 2)
     }
 }
 
@@ -270,7 +305,7 @@ struct DeckPagination: View {
             GeometryReader { geometry in
                 let frame = geometry.frame(in: .named("deckRoot"))
                 Color.clear
-                    .onAppear { store.paginationFrame = frame }
+                    .onChange(of: store.showCount, initial: true) { store.paginationFrame = frame }
                     .onChange(of: frame) { _, updated in store.paginationFrame = updated }
             }
         }

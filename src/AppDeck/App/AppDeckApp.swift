@@ -26,6 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var triggeredCorner = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        deck.store.startCatalog()
         if let iconURL = Bundle.main.url(forResource: "Launchpad", withExtension: "icns"),
            let icon = NSImage(contentsOf: iconURL) {
             NSApp.applicationIconImage = icon

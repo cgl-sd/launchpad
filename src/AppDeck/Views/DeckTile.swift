@@ -3,7 +3,7 @@ import SwiftUI
 struct DeckTile: View {
     let item: DeckItem
     let pageIndex: Int
-    let slotIndex: Int
+    let pageCount: Int
     let height: CGFloat
     let iconSize: CGFloat
     let tileWidth: CGFloat
@@ -74,7 +74,7 @@ struct DeckTile: View {
         }
         .opacity(isHiddenForDrag ? 0 : 1)
         .allowsHitTesting(!isHiddenForDrag)
-        .contextMenu { contextMenu }
+        .modifier(TileMenu(item: item, pageIndex: pageIndex, pageCount: pageCount, store: store))
     }
 
     @ViewBuilder
@@ -94,8 +94,34 @@ struct DeckTile: View {
         }
     }
 
-    @ViewBuilder
-    private var contextMenu: some View {
+}
+
+/// Paged clicks are routed by the window. Build their menus on demand instead
+/// of observing the layout and allocating menu trees for every offscreen tile.
+private struct TileMenu: ViewModifier {
+    let item: DeckItem
+    let pageIndex: Int
+    let pageCount: Int
+    let store: DeckStore
+
+    func body(content: Content) -> some View {
+        if #available(macOS 14.4, *), store.isPaged {
+            content
+        } else {
+            content.contextMenu {
+                DeckItemMenu(item: item, pageIndex: pageIndex, pageCount: pageCount, store: store)
+            }
+        }
+    }
+}
+
+struct DeckItemMenu: View {
+    let item: DeckItem
+    let pageIndex: Int
+    let pageCount: Int
+    let store: DeckStore
+
+    var body: some View {
         switch item {
         case .app(let app):
             Button("Open") { store.activate(item) }
@@ -126,9 +152,9 @@ struct DeckTile: View {
             Button("Ungroup folder") { store.dissolveFolder(folder.id) }
         }
 
-        if store.canArrange && store.openFolderID == nil && store.pageCount > 1 {
+        if store.canArrange && store.openFolderID == nil && pageCount > 1 {
             Menu("Move to page") {
-                ForEach(Array((0..<store.pageCount).filter { $0 != store.currentPage }), id: \.self) { page in
+                ForEach(Array((0..<pageCount).filter { $0 != pageIndex }), id: \.self) { page in
                     Button("Page \(page + 1)") { store.moveToPage(item.id, page: page) }
                 }
             }
