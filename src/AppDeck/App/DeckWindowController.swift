@@ -407,7 +407,7 @@ final class DeckWindowController {
                 store.pressedItemID = hit.item.id
                 pointerState = .pressingTile(
                     item: hit.item,
-                    page: store.folderPage,
+                    page: store.currentPage,
                     slot: hit.slot,
                     inFolder: true,
                     start: pt,
@@ -461,7 +461,7 @@ final class DeckWindowController {
                         page: page,
                         slot: slot,
                         iconCenter: iconCenter,
-                        pointer: pt,
+                        pointer: start,
                         iconSize: iconSize
                     )
                     store.drag.updatePointer(pt, store: store)
@@ -521,6 +521,9 @@ final class DeckWindowController {
 
         case .draggingTile:
             pointerState = .idle
+            if pt != store.drag.pointer {
+                store.drag.updatePointer(pt, store: store)
+            }
             store.drag.end(store: store, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
             return nil
 
@@ -643,6 +646,14 @@ final class DeckWindowController {
         }
 
         let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        // Keep the grid being dragged stable until release or cancellation.
+        if store.drag.isDragging {
+            if modifiers.isEmpty && Int(event.keyCode) == kVK_Escape {
+                pointerState = .idle
+                store.escape()
+            }
+            return nil
+        }
         if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "f" {
             store.openFolderID = nil
             NotificationCenter.default.post(name: .focusDeckSearch, object: nil)
@@ -659,7 +670,6 @@ final class DeckWindowController {
         if modifiers.isEmpty {
             switch Int(event.keyCode) {
             case kVK_Escape:
-                if case .draggingTile = pointerState { pointerState = .idle }
                 store.escape()
                 return nil
             case kVK_PageDown:

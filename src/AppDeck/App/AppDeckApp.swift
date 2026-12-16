@@ -81,7 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         deck.dismiss(reactivatePrevious: false, animated: false)
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.createsNewApplicationInstance = true
-        NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration) { _, _ in
+        NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration) { @Sendable _, _ in
             Task { @MainActor in NSApp.terminate(nil) }
         }
     }

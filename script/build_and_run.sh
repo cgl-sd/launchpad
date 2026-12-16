@@ -78,7 +78,8 @@ fi
 case "$mode" in
     --verify)
         for attempt in {1..20}; do
-            if /bin/ps -ax -o comm= | /usr/bin/grep -Fxq "$executable"; then
+            # Read all of ps output so an early match cannot trigger SIGPIPE under pipefail.
+            if /bin/ps -ax -o comm= | /usr/bin/grep -Fx "$executable" >/dev/null; then
                 printf 'Running %s\n' "$app"
                 exit 0
             fi

@@ -118,7 +118,7 @@ final class DeckDragSession {
         let center = CGPoint(x: point.x + grabOffset.x, y: point.y + grabOffset.y)
 
         if inFolder {
-            updateFolderDrag(center: center, item: item, store: store)
+            updateFolderDrag(center: center, store: store)
         } else {
             updateHomeDrag(center: center, item: item, store: store)
         }
@@ -126,9 +126,7 @@ final class DeckDragSession {
 
     func end(store: DeckStore, reduceMotion: Bool) {
         guard phase == .dragging, let item else { return }
-        let savedCandidate = candidateMergeID
         cancelHoverTasks()
-        candidateMergeID = savedCandidate
 
         if inFolder {
             endFolderDrag(item: item, store: store, reduceMotion: reduceMotion)
@@ -220,8 +218,8 @@ final class DeckDragSession {
         let sourceEntry = pageItems.enumerated().first(where: { $0.element.id == sourceID })
         let filtered = pageItems.filter { $0.id != sourceID }
 
-        guard mergeTargetID == nil, previewPage == pageIndex, let slot = previewSlot else {
-            if pageIndex == originPage && mergeTargetID == nil && previewPage != originPage {
+        guard previewPage == pageIndex, let slot = previewSlot else {
+            if pageIndex == originPage && previewPage != originPage {
                 var result = filtered.enumerated().map { ($0.element, $0.offset, false) }
                 if let sourceEntry {
                     result.append((sourceEntry.element, sourceEntry.offset, false))
@@ -406,20 +404,9 @@ final class DeckDragSession {
         }
     }
 
-    private func currentDisplayedSlot(
-        of id: String,
-        pageItems: [DeckItem],
-        filtered: [DeckItem],
-        page: Int,
-        capacity: Int
-    ) -> Int? {
-        let layout = homeVisualLayout(for: pageItems[...], pageIndex: page, capacity: capacity)
-        return layout.first(where: { $0.item.id == id && $0.item.id != sourceID })?.slot
-    }
-
     private func scheduleMerge(targetID: String) {
-        if mergeTargetID == targetID || candidateMergeID == targetID { return }
-        mergeTask?.cancel()
+        guard candidateMergeID != targetID else { return }
+        clearMergeCandidate()
         candidateMergeID = targetID
         let deadline = ContinuousClock.now.advanced(by: .milliseconds(85))
         mergeTask = Task { [weak self] in
@@ -474,7 +461,7 @@ final class DeckDragSession {
 
     // MARK: - Private Folder Drag Hit Testing
 
-    private func updateFolderDrag(center: CGPoint, item: DeckItem, store: DeckStore) {
+    private func updateFolderDrag(center: CGPoint, store: DeckStore) {
         let paddedTray = folderTrayFrame.insetBy(dx: -24, dy: -24)
         let outside = folderTrayFrame.width > 0 && !paddedTray.contains(center)
         if isOutsideFolder != outside {
@@ -482,9 +469,8 @@ final class DeckDragSession {
                 isOutsideFolder = outside
             }
         }
-        guard !outside, let metrics = folderMetrics, let folder = store.openFolder else { return }
-        let members = store.items(in: folder)
-        let filteredCount = max(0, members.count - 1)
+        guard !outside, let metrics = folderMetrics, store.isBrowsingFolder else { return }
+        let filteredCount = max(0, store.activeRanges[store.currentPage].count - 1)
         let localX = center.x - folderGridFrame.minX
         let localY = center.y - folderGridFrame.minY
         let col = min(max(0, Int(floor(localX / max(1, metrics.tileWidth)))), metrics.columns - 1)
@@ -510,29 +496,8 @@ final class DeckDragSession {
         let pendingMergeID = mergeTargetID ?? candidateMergeID
         if let targetID = pendingMergeID,
            let targetItem = store.homeItems.first(where: { $0.id == targetID }) {
-            let page = store.currentPage
-            let ranges = store.activeRanges
-            let pageItems = ranges.indices.contains(page) ? Array(store.homeItems[ranges[page]]) : []
-            let slot = currentDisplayedSlot(
-                of: targetID,
-                pageItems: pageItems,
-                filtered: pageItems.filter { $0.id != item.id },
-                page: page,
-                capacity: metrics.capacity
-            ) ?? pageItems.firstIndex(where: { $0.id == targetID }) ?? 0
-
-            let folderCenter = Self.slotIconCenter(
-                slot: slot, in: homeGridFrame, metrics: metrics, showNames: store.options.showNames
-            )
-            let folderRect = CGRect(
-                x: folderCenter.x - metrics.iconSize / 2,
-                y: folderCenter.y - metrics.iconSize / 2,
-                width: metrics.iconSize,
-                height: metrics.iconSize
-            )
-
             let miniIndex: Int
-            let resultingFolderID: String?
+            let resultingFolderID: String
             switch targetItem {
             case .app(let targetApp):
                 miniIndex = 1
@@ -545,6 +510,24 @@ final class DeckDragSession {
 
             mergeTargetID = nil
             store.finishPendingPageIfUnused()
+
+            // Removing the source can shift the folder, even to another row.
+            let ranges = store.activeRanges
+            let page = store.currentPage
+            guard ranges.indices.contains(page),
+                  let slot = store.homeItems[ranges[page]].firstIndex(where: { $0.id == resultingFolderID }) else {
+                reset()
+                return
+            }
+            let folderCenter = Self.slotIconCenter(
+                slot: slot - ranges[page].lowerBound, in: homeGridFrame, metrics: metrics, showNames: store.options.showNames
+            )
+            let folderRect = CGRect(
+                x: folderCenter.x - metrics.iconSize / 2,
+                y: folderCenter.y - metrics.iconSize / 2,
+                width: metrics.iconSize,
+                height: metrics.iconSize
+            )
 
             if miniIndex < FolderThumbnail.capacity {
                 let miniRect = FolderThumbnail.miniatureRect(at: miniIndex, in: folderRect)
@@ -567,15 +550,8 @@ final class DeckDragSession {
             return
         }
 
-        // 2. Reorder or cross-page move (including edge release).
-        let destinationPage: Int
-        if edgeDirection != 0 && store.currentPage == originPage && store.canTurnDuringDrag(edgeDirection) {
-            destinationPage = store.currentPage + edgeDirection
-            if destinationPage == store.pageCount { store.enablePendingPage() }
-            store.setPage(destinationPage)
-        } else {
-            destinationPage = store.currentPage
-        }
+        // Only a completed edge dwell changes the destination page.
+        let destinationPage = store.currentPage
 
         let targetSlot = (previewPage == destinationPage ? previewSlot : nil)
         let finalSlot = store.commitHomeDrag(item.id, toPage: destinationPage, slot: targetSlot)
@@ -602,7 +578,10 @@ final class DeckDragSession {
             return
         }
         let targetSlot = previewFolderSlot ?? originSlot
-        let finalSlot = store.commitFolderDrag(item.id, in: folder.id, toSlot: targetSlot)
+        guard let finalSlot = store.commitFolderDrag(item.id, in: folder.id, toSlot: targetSlot) else {
+            reset()
+            return
+        }
         let destinationCenter = Self.slotIconCenter(
             slot: finalSlot,
             in: folderGridFrame,
@@ -625,6 +604,8 @@ final class DeckDragSession {
             return
         }
 
+        // Start the timeout with the animation, before the next layout pass.
+        let deadline = ContinuousClock.now.advanced(by: .milliseconds(270))
         withAnimation(.spring(response: 0.26, dampingFraction: 0.86)) {
             settlePosition = target
             settleSize = size
@@ -632,7 +613,7 @@ final class DeckDragSession {
         }
         settleTask?.cancel()
         settleTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(270))
+            try? await Task.sleep(until: deadline, clock: .continuous)
             guard let self, !Task.isCancelled, self.phase == .settling else { return }
             self.reset()
         }
@@ -641,7 +622,6 @@ final class DeckDragSession {
     private func cancelHoverTasks() {
         mergeTask?.cancel()
         mergeTask = nil
-        candidateMergeID = nil
         edgeTask?.cancel()
         edgeTask = nil
         edgeDirection = 0

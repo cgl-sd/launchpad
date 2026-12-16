@@ -215,6 +215,10 @@ final class DeckStore {
     func prepareToShow() {
         query = ""
         openFolderID = nil
+        morphingFolderID = nil
+        isRenamingFolder = false
+        folderTitleFrame = .zero
+        paginationFrame = .zero
         selectedIndex = nil
         launchError = nil
         launchingItemID = nil
@@ -297,7 +301,8 @@ final class DeckStore {
                 dismiss?()
             }
             let configuration = NSWorkspace.OpenConfiguration()
-            NSWorkspace.shared.openApplication(at: app.url, configuration: configuration) { [weak self] _, error in
+            // NSWorkspace can invoke this callback off the main actor.
+            NSWorkspace.shared.openApplication(at: app.url, configuration: configuration) { @Sendable [weak self] _, error in
                 Task { @MainActor in
                     guard error != nil else {
                         self?.recordLaunch(app.id)
@@ -433,13 +438,23 @@ final class DeckStore {
         return insertion
     }
 
-    /// Commits a drag reorder inside an open folder, returning the resulting slot index.
+    /// Reorder only visible slots on the dragged page. Hidden and unavailable
+    /// members keep their original positions in the persisted folder.
     @discardableResult
-    func commitFolderDrag(_ source: String, in folderID: String, toSlot slot: Int) -> Int {
-        guard let index = arrangement.folders.firstIndex(where: { $0.id == folderID }) else { return 0 }
-        var members = arrangement.folders[index].appIDs.filter { $0 != source }
-        let clamped = min(max(0, slot), members.count)
-        members.insert(source, at: clamped)
+    func commitFolderDrag(_ source: String, in folderID: String, toSlot slot: Int) -> Int? {
+        guard isBrowsingFolder, openFolderID == folderID,
+              let index = arrangement.folders.firstIndex(where: { $0.id == folderID }) else { return nil }
+        let range = activeRanges[currentPage]
+        var visible = items[range].map(\.id)
+        guard let origin = visible.firstIndex(of: source) else { return nil }
+        let clamped = min(max(0, slot), visible.count - 1)
+        guard origin != clamped else { return origin }
+        visible.remove(at: origin)
+        visible.insert(source, at: clamped)
+        let pageIDs = Set(visible)
+        var members = arrangement.folders[index].appIDs
+        let positions = members.indices.filter { pageIDs.contains(members[$0]) }
+        for (position, id) in zip(positions, visible) { members[position] = id }
         arrangement.folders[index].appIDs = members
         persist()
         return clamped
