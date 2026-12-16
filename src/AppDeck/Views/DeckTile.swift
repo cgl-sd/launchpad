@@ -33,8 +33,7 @@ struct DeckTile: View {
                 .scaleEffect(isLaunching ? 0.90 : (isPressed ? 0.94 : (isMerging ? mergeScale : 1)))
                 .background {
                     if isSelected {
-                        RoundedRectangle(cornerRadius: iconSize * 0.34, style: .continuous)
-                            .fill(.black.opacity(0.38))
+                        SelectionHighlight(store: store, radius: iconSize * 0.34)
                             .padding(-highlightPadding)
                             .allowsHitTesting(false)
                     } else if isMerging, case .app = item {
@@ -105,6 +104,29 @@ struct DeckTile: View {
         }
     }
 
+}
+
+private struct SelectionHighlight: View {
+    let store: DeckStore
+    let radius: CGFloat
+    @State private var previousLightFill: Bool?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        GeometryReader { geometry in
+            let sample = store.backdropBrightness(at: geometry.frame(in: .named("deckRoot")))
+            // A small dead band keeps animated wallpapers from flipping the tint repeatedly.
+            let threshold = previousLightFill.map { $0 ? 0.44 : 0.36 } ?? 0.40
+            let light = sample.mean < threshold
+            let opacity = light ? 0.15 + 0.18 * sample.mean : 0.42 - 0.18 * sample.mean
+            let tint = Color(white: light ? 0.96 : 0.06)
+                .opacity(opacity + min(0.10, sample.spread * 0.25))
+            RoundedRectangle(cornerRadius: radius, style: .continuous)
+                .fill(tint)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: tint)
+                .onChange(of: light, initial: true) { _, value in previousLightFill = value }
+        }
+    }
 }
 
 /// Paged clicks are routed by the window. Build their menus on demand instead

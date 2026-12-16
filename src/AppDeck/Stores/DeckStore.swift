@@ -84,8 +84,25 @@ final class DeckStore {
     var restart: (() -> Void)?
     var displayOptionsChanged: (() -> Void)?
     var hotCornerChanged: (() -> Void)?
-    var desktopWallpaper: CGImage?
+    var desktopWallpaper: CGImage? {
+        didSet { wallpaperBrightness = nil }
+    }
+    @ObservationIgnored private var wallpaperBrightness: WallpaperBrightness?
     var wallpaperFrame: CGRect?
+
+    func backdropBrightness(at rect: CGRect) -> (mean: Double, spread: Double) {
+        // The HUD and frosted gradient are dark even without a wallpaper.
+        let base = 0.14
+        guard options.useDesktopWallpaper, !options.frostedBackground,
+              let image = desktopWallpaper else { return (base, 0) }
+        // Build only when selected, at most once per wallpaper frame.
+        if wallpaperBrightness == nil { wallpaperBrightness = WallpaperBrightness(image: image) }
+        let frame = wallpaperFrame ?? CGRect(origin: .zero, size: drag.rootSize)
+        guard let sample = wallpaperBrightness?.sample(rect, in: frame) else { return (base, 0) }
+        let opacity = options.wallpaperOpacity
+        let gain = (1 - options.wallpaperDimming) * (isBrowsingFolder ? 0.88 : 1)
+        return ((base * (1 - opacity) + sample.mean * opacity) * gain, sample.spread * opacity * gain)
+    }
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var refreshTask: Task<Void, Never>?

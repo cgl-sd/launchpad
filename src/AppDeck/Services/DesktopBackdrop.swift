@@ -4,6 +4,50 @@ import CoreGraphics
 import Foundation
 import ImageIO
 
+/// A small, top-down brightness map of the already blurred wallpaper.
+struct WallpaperBrightness {
+    private static let side = 64
+    private let pixels: [UInt8]
+    private let size: CGSize
+
+    init?(image: CGImage) {
+        let side = Self.side
+        var bytes = [UInt8](repeating: 0, count: side * side)
+        let rendered = bytes.withUnsafeMutableBytes { buffer in
+            guard let gray = CGColorSpace(name: CGColorSpace.genericGrayGamma2_2),
+                  let context = CGContext(data: buffer.baseAddress, width: side, height: side,
+                                          bitsPerComponent: 8, bytesPerRow: side, space: gray,
+                                          bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        guard rendered else { return nil }
+        pixels = bytes
+        size = CGSize(width: image.width, height: image.height)
+    }
+
+    func sample(_ rect: CGRect, in frame: CGRect) -> (mean: Double, spread: Double) {
+        // Undo DeckBackdrop's centered scaledToFill, including the Dock offset.
+        let scale = max(frame.width / size.width, frame.height / size.height)
+        guard scale > 0, scale.isFinite else { return (0, 0) }
+        func index(_ distance: CGFloat, length: CGFloat) -> Int {
+            let fraction = min(1, max(0, 0.5 + distance / (length * scale)))
+            return min(Self.side - 1, Int(fraction * CGFloat(Self.side)))
+        }
+        var total = 0, low = 255, high = 0
+        for y in [rect.minY, rect.midY, rect.maxY] {
+            let row = index(y - frame.midY, length: size.height) * Self.side
+            for x in [rect.minX, rect.midX, rect.maxX] {
+                let value = Int(pixels[row + index(x - frame.midX, length: size.width)])
+                total += value
+                low = min(low, value)
+                high = max(high, value)
+            }
+        }
+        return (Double(total) / (9 * 255), Double(high - low) / 255)
+    }
+}
+
 enum DesktopBackdrop {
     static func blurredWallpaper(at url: URL) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(
