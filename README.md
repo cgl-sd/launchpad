@@ -2,10 +2,9 @@
 
 <p align="center">
   <a href="https://github.com/cgl-sd/launchpad/releases/latest"><strong>下载最新版</strong></a>
-  &nbsp; · &nbsp; macOS 14 及以上 &nbsp; · &nbsp; Apple Silicon
 </p>
 
-Launchpad 把熟悉的全屏应用网格带回 Mac。你可以用触控板两指翻页，用拼音首字母搜索应用，也可以把常用应用拖进同一个文件夹。搜索栏和文件夹采用玻璃效果，背景随桌面壁纸变化。
+Launchpad 把熟悉的启动台带回 macOS 26 和 27。
 
 ## 下载安装
 
