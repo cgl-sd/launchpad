@@ -130,6 +130,7 @@ final class DeckStore {
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    var isScanning: Bool { refreshTask != nil }
     @ObservationIgnored private var edgePagingTask: Task<Void, Never>?
     @ObservationIgnored private var edgePagingDirection = 0
     @ObservationIgnored private var mergeTask: Task<Void, Never>?
@@ -421,9 +422,15 @@ final class DeckStore {
             .write(to: url, options: .atomic)
     }
 
-    func importLayout(from url: URL) throws {
+    /// Imports a layout backup against a settled catalogue. If a scan is in
+    /// flight, wait for it (and any replacement scan) so apps installed just
+    /// before the import are not temporarily treated as missing.
+    func importLayout(from url: URL) async throws {
         let backup = try JSONDecoder().decode(LayoutBackup.self, from: Data(contentsOf: url))
         guard backup.version == 1, backup.arrangement.isValid else { throw CocoaError(.fileReadCorruptFile) }
+        while let scan = refreshTask {
+            await scan.value
+        }
         let installedIDs = Set(apps.map(\.id))
         var imported = backup.arrangement
         if !installedIDs.isEmpty {

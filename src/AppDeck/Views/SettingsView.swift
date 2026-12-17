@@ -54,6 +54,7 @@ struct SettingsView: View {
     @State private var loginEnabled = false
     @State private var message: String?
     @State private var confirmingReset = false
+    @State private var isImportingLayout = false
 
     private let accent = Color(red: 0.0, green: 0.48, blue: 1.0)
     private let card = Color(red: 0.957, green: 0.957, blue: 0.968)
@@ -505,10 +506,11 @@ struct SettingsView: View {
                     Text("布局备份")
                     Spacer()
                     HStack(spacing: 8) {
-                        Button("导入…") { transferLayout(importing: true) }
+                        Button(isImportingLayout ? "导入中…" : "导入…") { transferLayout(importing: true) }
                         Button("导出…") { transferLayout(importing: false) }
                     }
                     .buttonStyle(SettingsPillButtonStyle(prominent: false, accent: accent))
+                    .disabled(isImportingLayout)
                 }
                 SettingsDivider()
                 SettingsRow {
@@ -516,6 +518,7 @@ struct SettingsView: View {
                     Spacer()
                     Button("重置…") { confirmingReset = true }
                         .buttonStyle(SettingsPillButtonStyle(prominent: false, accent: accent))
+                        .disabled(isImportingLayout)
                 }
             }
 
@@ -599,16 +602,23 @@ struct SettingsView: View {
     }
 
     private func transferLayout(importing: Bool) {
+        guard !isImportingLayout else { return }
         let panel: NSSavePanel = importing ? NSOpenPanel() : NSSavePanel()
         panel.allowedContentTypes = [.json]
         if !importing { panel.nameFieldStringValue = "Launchpad-Layout.json" }
         guard let window = NSApp.keyWindow ?? NSApp.windows.first else { return }
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
-            do {
-                if importing { try store.importLayout(from: url) } else { try store.exportLayout(to: url) }
-            } catch {
-                message = error.localizedDescription
+            if importing {
+                isImportingLayout = true
+                Task { @MainActor in
+                    defer { isImportingLayout = false }
+                    do { try await store.importLayout(from: url) }
+                    catch { message = error.localizedDescription }
+                }
+            } else {
+                do { try store.exportLayout(to: url) }
+                catch { message = error.localizedDescription }
             }
         }
     }
