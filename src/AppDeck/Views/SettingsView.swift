@@ -13,6 +13,7 @@ final class ShortcutRecording {
 @MainActor @Observable
 final class SettingsNavigation {
     var section: SettingsSection = .general
+    let updates = UpdateChecker()
 }
 
 enum SettingsSection: String, CaseIterable, Identifiable {
@@ -178,7 +179,7 @@ struct SettingsView: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            Text(versionLabel)
+            Text(navigation.section == .about ? "© 2026 Launchpad" : "Launchpad \(navigation.updates.installedVersion)")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(secondaryInk)
             Spacer()
@@ -187,11 +188,6 @@ struct SettingsView: View {
         }
         .padding(.horizontal, 16)
         .frame(height: 42)
-    }
-
-    private var versionLabel: String {
-        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.0.0"
-        return "Launchpad \(version)"
     }
 
     private var generalPage: some View {
@@ -587,26 +583,48 @@ struct SettingsView: View {
                 .font(.system(size: 27, weight: .bold))
                 .padding(.top, 8)
 
-            Text(versionLabel.replacingOccurrences(of: "Launchpad ", with: ""))
-                .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(secondaryInk)
-                .padding(.horizontal, 13)
-                .padding(.vertical, 4)
-                .background(card, in: Capsule())
-                .padding(.top, 6)
-
-            Text("还原最原汁原味的 macOS 启动台")
+            Text("原汁原味的 macOS 启动台")
                 .font(.system(size: 13))
                 .foregroundStyle(secondaryInk)
-                .multilineTextAlignment(.center)
-                .padding(.top, 24)
-
-            Text("© 2026 Launchpad")
-                .font(.system(size: 11))
-                .foregroundStyle(Color.gray.opacity(0.65))
                 .padding(.top, 6)
+
+            updateControls
+                .padding(.top, 22)
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private var updateControls: some View {
+        let updates = navigation.updates
+        return VStack(spacing: 12) {
+            HStack(spacing: 6) {
+                Text(updates.installedVersion)
+                switch updates.status {
+                case .current: Text("· 已是最新版")
+                case .available(let tag): Text("· 发现新版本 \(tag)")
+                case .failed(let reason): Text("· \(reason)")
+                case .idle, .checking: EmptyView()
+                }
+            }
+            .font(.system(size: 12, weight: .medium))
+            .foregroundStyle(secondaryInk)
+            .accessibilityElement(children: .combine)
+
+            if case .available = updates.status {
+                Link("前往 GitHub 下载", destination: UpdateChecker.releasesPage)
+                    .buttonStyle(SettingsPillButtonStyle(prominent: true, accent: accent))
+            } else {
+                HStack(spacing: 10) {
+                    Button(updates.status == .checking ? "正在检查…" : "检查更新") { updates.check() }
+                        .buttonStyle(SettingsPillButtonStyle(prominent: false, accent: accent))
+                        .disabled(updates.status == .checking)
+                    if case .failed = updates.status {
+                        Link("查看发布页", destination: UpdateChecker.releasesPage)
+                            .foregroundStyle(accent)
+                    }
+                }
+            }
+        }
     }
 
     private func backgroundChoice(_ title: LocalizedStringKey, selected: Bool, action: @escaping () -> Void) -> some View {

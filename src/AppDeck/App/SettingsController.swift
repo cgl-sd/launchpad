@@ -3,7 +3,7 @@ import Carbon
 import SwiftUI
 
 enum SettingsDestination {
-    case general, apps
+    case general, apps, updates
 }
 
 @MainActor
@@ -21,8 +21,15 @@ final class SettingsController: NSObject, NSWindowDelegate {
     }
 
     func show(over parent: NSWindow, section: SettingsDestination?) {
-        if section == .general { navigation.section = .general }
-        if section == .apps { navigation.section = .apps }
+        guard window?.attachedSheet == nil else { return }
+        switch section {
+        case .general: navigation.section = .general
+        case .apps: navigation.section = .apps
+        case .updates:
+            navigation.section = .about
+            navigation.updates.check()
+        case nil: break
+        }
         if window == nil {
             let panel = SettingsWindow(
                 contentRect: NSRect(origin: .zero, size: SettingsView.windowSize),
@@ -47,7 +54,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
             panel.contentView = hosting
             self.window = panel
         }
-        guard let window, window.attachedSheet == nil else { return }
+        guard let window else { return }
         if window.parent == nil {
             window.level = parent.level
             window.setFrameOrigin(NSPoint(
