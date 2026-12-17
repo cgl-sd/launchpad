@@ -763,6 +763,12 @@ final class DeckWindowController {
             NotificationCenter.default.post(name: .focusDeckSearch, object: nil)
             return nil
         }
+        if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "z",
+           !(window.firstResponder is NSTextView), !store.isRenamingFolder,
+           store.canUndoOrganization {
+            store.undoOrganization()
+            return nil
+        }
 
         guard !store.isRenamingFolder else { return event }
 

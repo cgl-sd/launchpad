@@ -334,8 +334,14 @@ struct SettingsView: View {
                 SettingsRow {
                     Text("自动整理")
                     Spacer()
-                    Button("立即整理") { store.organize() }
-                        .buttonStyle(SettingsPillButtonStyle(prominent: false, accent: accent))
+                    HStack(spacing: 8) {
+                        if store.canUndoOrganization {
+                            Button("撤销") { store.undoOrganization() }
+                                .buttonStyle(SettingsPillButtonStyle(prominent: false, accent: accent))
+                        }
+                        Button("立即整理") { store.organize() }
+                            .buttonStyle(SettingsPillButtonStyle(prominent: false, accent: accent))
+                    }
                 }
             }
 
