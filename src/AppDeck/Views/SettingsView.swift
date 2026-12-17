@@ -24,7 +24,7 @@ enum SettingsSection: String, CaseIterable, Identifiable {
         switch self {
         case .general: String(localized: "General")
         case .appearance: String(localized: "Interface")
-        case .apps: "Apps"
+        case .apps: String(localized: "Apps")
         case .advanced: String(localized: "Advanced")
         case .about: String(localized: "About")
         }
@@ -55,6 +55,8 @@ struct SettingsView: View {
     @State private var message: String?
     @State private var confirmingReset = false
     @State private var isImportingLayout = false
+    @State private var pendingImportURL: URL?
+    @State private var confirmingImport = false
 
     private let accent = Color(red: 0.0, green: 0.48, blue: 1.0)
     private let card = Color(red: 0.957, green: 0.957, blue: 0.968)
@@ -132,6 +134,15 @@ struct SettingsView: View {
         .confirmationDialog("要重置图标排列吗？", isPresented: $confirmingReset, titleVisibility: .visible) {
             Button("重置排列", role: .destructive) { store.resetLayout() }
             Button("取消", role: .cancel) {}
+        }
+        .confirmationDialog("导入布局备份？", isPresented: $confirmingImport, titleVisibility: .visible) {
+            Button("导入", role: .destructive) {
+                if let url = pendingImportURL { startImport(from: url) }
+                pendingImportURL = nil
+            }
+            Button("取消", role: .cancel) { pendingImportURL = nil }
+        } message: {
+            Text("当前排列、隐藏状态和排序方式会被此备份替换，已有撤销记录会失效。")
         }
     }
 
@@ -395,6 +406,27 @@ struct SettingsView: View {
 
     private var appsPage: some View {
         VStack(alignment: .leading, spacing: 18) {
+            if !store.unavailableSources.isEmpty {
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                        Text("部分应用来源无法读取，已保留上次的应用列表。")
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Color(red: 0.76, green: 0.40, blue: 0.02))
+                    ForEach(store.unavailableSources, id: \.self) { source in
+                        Text(source.path)
+                            .font(.system(size: 10))
+                            .foregroundStyle(secondaryInk)
+                            .lineLimit(1)
+                            .truncationMode(.middle)
+                    }
+                }
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+
             SettingsBlock(title: "应用来源") {
                 ForEach(store.options.extraSources, id: \.self) { source in
                     HStack(spacing: 10) {
@@ -406,6 +438,15 @@ struct SettingsView: View {
                             Text(source.path).font(.system(size: 10)).foregroundStyle(secondaryInk).lineLimit(1).truncationMode(.middle)
                         }
                         Spacer()
+                        Button {
+                            store.removeSource(source)
+                        } label: {
+                            Image(systemName: "minus.circle.fill")
+                                .font(.system(size: 16))
+                                .foregroundStyle(secondaryInk)
+                        }
+                        .buttonStyle(.plain)
+                        .help("移除应用来源")
                     }
                     .padding(.horizontal, 12)
                     .frame(minHeight: 48)
@@ -429,16 +470,6 @@ struct SettingsView: View {
                         Image(systemName: "plus").frame(width: 32, height: 28)
                     }
                     .buttonStyle(.plain)
-                    Rectangle().fill(Color.black.opacity(0.14)).frame(width: 1, height: 18)
-                    Button {
-                        if let last = store.options.extraSources.last { store.removeSource(last) }
-                    } label: {
-                        Image(systemName: "minus")
-                            .frame(width: 32, height: 28)
-                            .foregroundStyle(store.options.extraSources.isEmpty ? secondaryInk.opacity(0.4) : primaryInk)
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(store.options.extraSources.isEmpty)
                     Spacer()
                 }
                 .padding(.horizontal, 8)
@@ -610,16 +641,22 @@ struct SettingsView: View {
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let url = panel.url else { return }
             if importing {
-                isImportingLayout = true
-                Task { @MainActor in
-                    defer { isImportingLayout = false }
-                    do { try await store.importLayout(from: url) }
-                    catch { message = error.localizedDescription }
-                }
+                pendingImportURL = url
+                confirmingImport = true
             } else {
                 do { try store.exportLayout(to: url) }
                 catch { message = error.localizedDescription }
             }
+        }
+    }
+
+    private func startImport(from url: URL) {
+        guard !isImportingLayout else { return }
+        isImportingLayout = true
+        Task { @MainActor in
+            defer { isImportingLayout = false }
+            do { try await store.importLayout(from: url) }
+            catch { message = error.localizedDescription }
         }
     }
 

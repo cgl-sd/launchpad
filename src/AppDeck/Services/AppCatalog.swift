@@ -19,15 +19,30 @@ enum AppCatalog {
         guard let url = cacheURL, let data = try? Data(contentsOf: url),
               let snapshot = try? JSONDecoder().decode(Snapshot.self, from: data),
               snapshot.locale == Locale.current.identifier, snapshot.sources == sources,
-              !snapshot.apps.isEmpty, Set(snapshot.apps.map(\.id)).count == snapshot.apps.count,
+              Set(snapshot.apps.map(\.id)).count == snapshot.apps.count,
               snapshot.apps.allSatisfy({ $0.url.isFileURL && $0.url.pathExtension.lowercased() == "app" })
         else { return nil }
         return snapshot.apps
     }
 
+    private static let saveQueue = DispatchQueue(label: "com.cgl.appdeck.catalog-cache", qos: .utility)
+
     static func save(_ apps: [InstalledApp], sources: [URL]) {
-        guard let url = cacheURL, !apps.isEmpty else { return }
-        let snapshot = Snapshot(locale: Locale.current.identifier, sources: sources, apps: apps)
+        write(apps, sources: sources, locale: Locale.current.identifier)
+    }
+
+    /// Serial writes keep the last completed scan as the cache winner even
+    /// when two scans finish close together.
+    static func saveInBackground(_ apps: [InstalledApp], sources: [URL]) {
+        let locale = Locale.current.identifier
+        saveQueue.async {
+            write(apps, sources: sources, locale: locale)
+        }
+    }
+
+    private static func write(_ apps: [InstalledApp], sources: [URL], locale: String) {
+        guard let url = cacheURL else { return }
+        let snapshot = Snapshot(locale: locale, sources: sources, apps: apps)
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? JSONEncoder().encode(snapshot).write(to: url, options: .atomic)
     }
@@ -35,6 +50,7 @@ enum AppCatalog {
     struct ScanOutcome: Sendable {
         let apps: [InstalledApp]
         let isComplete: Bool
+        let unavailableSources: [URL]
     }
 
     static func scan(extraFolders: [URL] = []) -> [InstalledApp] {
@@ -49,6 +65,7 @@ enum AppCatalog {
             "/System/Library/CoreServices/Applications", "/System/Cryptexes/App/System/Applications"
         ].map { URL(fileURLWithPath: $0, isDirectory: true) }
         var apps: [String: InstalledApp] = [:]
+        var unavailableSources: [URL] = []
         let ownID = Bundle.main.bundleIdentifier
         var isComplete = true
 
@@ -56,11 +73,17 @@ enum AppCatalog {
             let isExtraSource = index >= standardRoots.count
             var isDirectory: ObjCBool = false
             if !FileManager.default.fileExists(atPath: rootURL.path, isDirectory: &isDirectory) {
-                if isExtraSource { isComplete = false }
+                if isExtraSource {
+                    isComplete = false
+                    unavailableSources.append(rootURL)
+                }
                 continue
             }
             guard isDirectory.boolValue else {
-                if isExtraSource { isComplete = false }
+                if isExtraSource {
+                    isComplete = false
+                    unavailableSources.append(rootURL)
+                }
                 continue
             }
             var enumerationFailed = false
@@ -74,6 +97,7 @@ enum AppCatalog {
                 }
             ) else {
                 isComplete = false
+                unavailableSources.append(rootURL)
                 continue
             }
 
@@ -114,13 +138,16 @@ enum AppCatalog {
                     )
                 )
             }
-            if enumerationFailed { isComplete = false }
+            if enumerationFailed {
+                isComplete = false
+                unavailableSources.append(rootURL)
+            }
         }
         let sorted = apps.values.sorted {
             let comparison = $0.name.localizedStandardCompare($1.name)
             return comparison == .orderedSame ? $0.id < $1.id : comparison == .orderedAscending
         }
-        return ScanOutcome(apps: sorted, isComplete: isComplete)
+        return ScanOutcome(apps: sorted, isComplete: isComplete, unavailableSources: unavailableSources)
     }
 
     private static func bundleIcon(in bundle: Bundle) -> URL? {

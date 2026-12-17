@@ -44,6 +44,7 @@ final class DeckStore {
         }
     }
     private(set) var isLoading = true
+    private(set) var unavailableSources: [URL] = []
     var query = "" {
         didSet {
             guard query != oldValue else { return }
@@ -249,12 +250,13 @@ final class DeckStore {
                 AppCatalog.scanOutcome(extraFolders: sources)
             }.value
             guard !Task.isCancelled else { return }
+            self?.unavailableSources = outcome.isComplete ? [] : outcome.unavailableSources
             if outcome.isComplete {
                 let result = outcome.apps
                 let previousIDs = Set(self?.apps.map(\.id) ?? [])
                 if self?.apps != result {
                     self?.apps = result
-                    Task.detached(priority: .utility) { AppCatalog.save(result, sources: sources) }
+                    AppCatalog.saveInBackground(result, sources: sources)
                     if let self {
                         let unplaced = self.unplacedVisibleAppIDs(in: result)
                         // With no previous catalog, only genuinely unplaced apps are new;
@@ -403,6 +405,7 @@ final class DeckStore {
         arrangement = Arrangement()
         openFolderID = nil
         page = 0
+        pendingPage = false
         options.sort = .manual
         persist()
     }
