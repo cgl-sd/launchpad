@@ -421,14 +421,34 @@ final class DeckStore {
     func importLayout(from url: URL) throws {
         let backup = try JSONDecoder().decode(LayoutBackup.self, from: Data(contentsOf: url))
         guard backup.version == 1, backup.arrangement.isValid else { throw CocoaError(.fileReadCorruptFile) }
-        arrangement = backup.arrangement
+        let installedIDs = Set(apps.map(\.id))
+        var imported = backup.arrangement
+        if !installedIDs.isEmpty {
+            let folderIDs = Set(imported.folders.map(\.id))
+            imported.order.removeAll { !folderIDs.contains($0) && !installedIDs.contains($0) }
+            imported.folders = imported.folders.map { folder in
+                var updated = folder
+                updated.appIDs.removeAll { !installedIDs.contains($0) }
+                return updated
+            }
+            imported.pageStarts = imported.pageStarts?.filter { imported.order.contains($0) }
+            imported.appNames = imported.appNames?.filter { installedIDs.contains($0.key) }
+            if imported.appNames?.isEmpty == true { imported.appNames = nil }
+        }
+        arrangement = imported
         arrangement.numberDuplicateDefaultFolders()
-        hiddenIDs = backup.hiddenIDs
+        // If the catalogue has not loaded yet, keep the imported layout intact;
+        // the following scan will reconcile missing/new apps.
+        hiddenIDs = installedIDs.isEmpty ? backup.hiddenIDs : backup.hiddenIDs.intersection(installedIDs)
         defaults.set(Array(hiddenIDs).sorted(), forKey: "AppDeck.hidden.v1")
         openFolderID = nil
         page = 0
         options.sort = .manual
         persist()
+        guard !installedIDs.isEmpty else { return }
+        // Apps present now but absent from the imported layout are new: place
+        // them at the end of page 1, or at the back once page 1 is full.
+        placeNewApps(unplacedVisibleAppIDs(in: apps))
         normalizeFoldersIfNeeded()
     }
 
