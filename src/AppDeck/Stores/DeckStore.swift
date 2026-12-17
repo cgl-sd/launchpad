@@ -870,45 +870,22 @@ extension DeckStore {
         let members: [InstalledApp]
     }
 
-    // Preview and apply use the same membership and naming rules. Start from the
-    // catalog so even apps nested in a manually named folder are classified.
-    func organizationPlan(excluding excluded: Set<AppCategory>) -> (groups: [CategoryGroup], retained: [AppFolder]) {
+    // Start from the catalog so even apps nested in a manually named folder are classified.
+    func organizationGroups() -> [CategoryGroup] {
         let visible = apps.filter { !hiddenIDs.contains($0.id) }
         let buckets = Dictionary(grouping: visible) { $0.category ?? .other }
-        let unselected = Set(visible.filter { excluded.contains($0.category ?? .other) }.map(\.id))
-        let selected = Set(visible.map(\.id)).subtracting(unselected)
-        let retained = arrangement.folders.compactMap { folder -> AppFolder? in
-            guard !unselected.isDisjoint(with: folder.appIDs) else { return nil }
-            var remainder = folder
-            remainder.appIDs.removeAll { selected.contains($0) }
-            if let category = folder.autoCategory, !excluded.contains(category) {
-                remainder.autoCategory = nil
-            }
-            return remainder
-        }
-
-        let reserved = Set(retained.map { $0.name.lowercased() })
-        let groups = AppCategory.allCases.compactMap { category -> CategoryGroup? in
+        return AppCategory.allCases.compactMap { category in
             guard let members = buckets[category] else { return nil }
-            var title = category.title
-            var number = 2
-            while !excluded.contains(category) && reserved.contains(title.lowercased()) {
-                title = "\(category.title) \(number)"
-                number += 1
-            }
-            return CategoryGroup(id: category, title: title, members: members)
+            return CategoryGroup(id: category, title: category.title, members: members)
         }
-        return (groups, retained)
     }
 
-    func organize(excluding excluded: Set<AppCategory>) {
-        let plan = organizationPlan(excluding: excluded)
-        let groups = plan.groups.filter { !excluded.contains($0.id) }
+    func organize() {
+        let groups = organizationGroups()
         guard !groups.isEmpty else { return }
         let previous = (layout: arrangement, sort: options.sort, page: page)
         let previousUndo = beforeOrganization
-        let retainedIDs = Set(plan.retained.map(\.id))
-        let removed = arrangement.folders.filter { !retainedIDs.contains($0.id) }
+        let removed = arrangement.folders
         let rebuilt = groups.map { group in
             let id = removed.first { $0.autoCategory == group.id }?.id ?? "folder:" + UUID().uuidString
             return AppFolder(id: id, name: group.title, appIDs: group.members.map(\.id), autoCategory: group.id)
@@ -922,7 +899,7 @@ extension DeckStore {
 
         // Hidden or unavailable members of dissolved folders stay off the grid
         // until unhidden or rediscovered by a later scan.
-        arrangement.folders = plan.retained + rebuilt
+        arrangement.folders = rebuilt
         arrangement.order += removed.flatMap(\.appIDs).filter { !regrouped.contains($0) }
         query = ""
         openFolderID = nil

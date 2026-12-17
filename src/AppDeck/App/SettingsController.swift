@@ -3,7 +3,7 @@ import Carbon
 import SwiftUI
 
 enum SettingsDestination {
-    case general, apps, organize
+    case general, apps
 }
 
 @MainActor
@@ -21,7 +21,6 @@ final class SettingsController: NSObject, NSWindowDelegate {
     }
 
     func show(over parent: NSWindow, section: SettingsDestination?) {
-        navigation.organizing = section == .organize
         if section == .general { navigation.section = .general }
         if section == .apps { navigation.section = .apps }
         if window == nil {
@@ -49,7 +48,6 @@ final class SettingsController: NSObject, NSWindowDelegate {
             self.window = panel
         }
         guard let window, window.attachedSheet == nil else { return }
-        window.title = navigation.organizing ? "自动整理" : String(localized: "Launchpad Settings")
         if window.parent == nil {
             window.level = parent.level
             window.setFrameOrigin(NSPoint(
@@ -63,7 +61,6 @@ final class SettingsController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         stopRecording()
-        navigation.organizing = false
         guard let window, let parent = window.parent else { return }
         parent.removeChildWindow(window)
         if NSApp.isActive { parent.makeKey() }

@@ -13,7 +13,6 @@ final class ShortcutRecording {
 @MainActor @Observable
 final class SettingsNavigation {
     var section: SettingsSection = .general
-    var organizing = false
 }
 
 enum SettingsSection: String, CaseIterable, Identifiable {
@@ -94,13 +93,7 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        Group {
-            if navigation.organizing {
-                OrganizationPreview(store: store, accent: accent, close: close)
-            } else {
-                preferences
-            }
-        }
+        preferences
         .frame(width: Self.windowSize.width, height: Self.windowSize.height)
         .background(Color(red: 0.992, green: 0.992, blue: 0.994))
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -787,99 +780,5 @@ private struct DisplayModeChoice: View {
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
-    }
-}
-
-private struct OrganizationPreview: View {
-    let store: DeckStore
-    let accent: Color
-    let close: () -> Void
-    @State private var excluded: Set<AppCategory> = []
-
-    var body: some View {
-        let groups = store.organizationPlan(excluding: excluded).groups
-        let selected = groups.filter { !excluded.contains($0.id) }
-        let count = selected.reduce(0) { $0 + $1.members.count }
-
-        VStack(spacing: 0) {
-            VStack(spacing: 5) {
-                Text("自动整理").font(.system(size: 17, weight: .semibold))
-                Text(selected.count == groups.count ? "重新分类所有可见应用，替换现有文件夹" : "从现有分组中提取勾选的应用，按分类重新整理")
-                    .font(.system(size: 12)).foregroundStyle(.secondary)
-            }
-            .frame(height: 68)
-            Divider()
-            if groups.isEmpty {
-                Text(store.isLoading ? "正在读取应用…" : "暂无可整理的应用")
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(groups) { group in
-                            let checked = !excluded.contains(group.id)
-                            HStack(alignment: .top, spacing: 6) {
-                                Button {
-                                    if checked { excluded.insert(group.id) }
-                                    else { excluded.remove(group.id) }
-                                } label: {
-                                    Image(systemName: checked ? "checkmark.square.fill" : "square")
-                                        .font(.system(size: 16))
-                                        .foregroundStyle(checked ? accent : .gray)
-                                        .frame(width: 24, height: 24)
-                                        .contentShape(Rectangle())
-                                }
-                                .buttonStyle(.plain)
-                                .accessibilityLabel(Text(group.title))
-                                .accessibilityAddTraits(checked ? .isSelected : [])
-                                DisclosureGroup {
-                                    Text(group.members.map { store.displayName(for: .app($0)) }.joined(separator: "、"))
-                                        .font(.system(size: 12))
-                                        .foregroundStyle(.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
-                                        .frame(maxWidth: .infinity, alignment: .leading)
-                                        .padding(.vertical, 6)
-                                } label: {
-                                    HStack {
-                                        Text(group.title).fontWeight(.medium)
-                                        Spacer()
-                                        Text(verbatim: String(group.members.count))
-                                            .monospacedDigit().foregroundStyle(.secondary)
-                                    }
-                                    .contentShape(Rectangle())
-                                }
-                            }
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 1)
-                            if group.id != groups.last?.id { SettingsDivider() }
-                        }
-                    }
-                    .background(Color.black.opacity(0.035), in: RoundedRectangle(cornerRadius: 14))
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 12)
-                }
-            }
-            Divider()
-            HStack(spacing: 8) {
-                if !groups.isEmpty {
-                    Button(selected.count == groups.count ? "取消全选" : "全选") {
-                        excluded = selected.count == groups.count ? Set(groups.map(\.id)) : []
-                    }
-                    .buttonStyle(.plain).foregroundStyle(accent)
-                }
-                Spacer()
-                Button("取消", action: close)
-                    .buttonStyle(SettingsPillButtonStyle(prominent: false, accent: accent))
-                Button("整理 \(count) 个应用") {
-                    store.organize(excluding: excluded)
-                    close()
-                }
-                .buttonStyle(SettingsPillButtonStyle(prominent: true, accent: accent))
-                .disabled(selected.isEmpty)
-            }
-            .padding(.horizontal, 18)
-            .frame(height: 50)
-        }
-        .tint(accent)
     }
 }

@@ -83,7 +83,7 @@ final class DeckMoreMenuController {
         menu.addItem(browsing)
         menu.addItem(.separator())
 
-        menu.addItem(item(title: "自动整理…") { store.showSettings?(.organize) })
+        menu.addItem(item(title: "自动整理") { store.organize() })
         if store.canUndoOrganization {
             menu.addItem(item(title: "撤销自动整理") { store.undoOrganization() })
         }
