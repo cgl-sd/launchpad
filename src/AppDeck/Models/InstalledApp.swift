@@ -42,7 +42,7 @@ struct AppFolder: Identifiable, Codable, Equatable {
     var autoCategory: AppCategory?
 }
 
-struct Arrangement: Codable {
+struct Arrangement: Codable, Equatable {
     var order: [String] = []
     var folders: [AppFolder] = []
     // IDs at the beginning of each page after the first. Absent in older backups.

@@ -2,7 +2,7 @@ import Foundation
 
 enum AppCategory: String, Codable, CaseIterable {
     case office, communication, assistant, development, study, browser, network
-    case files, media, creative, lifestyle, games, utilities, system
+    case files, media, creative, lifestyle, games, utilities, system, other
 
     var title: String {
         switch self {
@@ -20,6 +20,7 @@ enum AppCategory: String, Codable, CaseIterable {
         case .games: "游戏"
         case .utilities: "实用工具"
         case .system: "系统工具"
+        case .other: "其他"
         }
     }
 
@@ -72,6 +73,7 @@ enum AppCategory: String, Codable, CaseIterable {
              "com.apple.migrateassistant", "com.apple.backup.launcher", "com.apple.console",
              "com.apple.voiceoverutility", "com.apple.printcenter", "com.apple.appstore":
             return .system
+        case "org.s2arm.macos.nx2apple": return .games
         case "com.apple.calculator", "app.remixdesign.launchos", "com.nuebling.mac-mouse-fix": return .utilities
         default: break
         }

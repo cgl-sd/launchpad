@@ -867,53 +867,70 @@ extension DeckStore {
     struct CategoryGroup: Identifiable {
         let id: AppCategory
         let title: String
-        let destination: String?
         let members: [InstalledApp]
     }
 
-    var organizationGroups: [CategoryGroup] {
-        let loose = homeItems.compactMap(\.app)
-        let buckets = Dictionary(grouping: loose, by: \.category)
-        return AppCategory.allCases.compactMap { category in
+    // Preview and apply use the same membership and naming rules. Start from the
+    // catalog so even apps nested in a manually named folder are classified.
+    func organizationPlan(excluding excluded: Set<AppCategory>) -> (groups: [CategoryGroup], retained: [AppFolder]) {
+        let visible = apps.filter { !hiddenIDs.contains($0.id) }
+        let buckets = Dictionary(grouping: visible) { $0.category ?? .other }
+        let unselected = Set(visible.filter { excluded.contains($0.category ?? .other) }.map(\.id))
+        let selected = Set(visible.map(\.id)).subtracting(unselected)
+        let retained = arrangement.folders.compactMap { folder -> AppFolder? in
+            guard !unselected.isDisjoint(with: folder.appIDs) else { return nil }
+            var remainder = folder
+            remainder.appIDs.removeAll { selected.contains($0) }
+            if let category = folder.autoCategory, !excluded.contains(category) {
+                remainder.autoCategory = nil
+            }
+            return remainder
+        }
+
+        let reserved = Set(retained.map { $0.name.lowercased() })
+        let groups = AppCategory.allCases.compactMap { category -> CategoryGroup? in
             guard let members = buckets[category] else { return nil }
-            let destination = arrangement.folders.first { $0.autoCategory == category }
-            guard members.count > 1 || destination != nil else { return nil }
             var title = category.title
             var number = 2
-            while folderNameTaken(title, excluding: destination?.id ?? "") {
+            while !excluded.contains(category) && reserved.contains(title.lowercased()) {
                 title = "\(category.title) \(number)"
                 number += 1
             }
-            return CategoryGroup(id: category, title: destination?.name ?? title,
-                                 destination: destination?.id, members: members)
+            return CategoryGroup(id: category, title: title, members: members)
         }
+        return (groups, retained)
     }
 
-    func organize(_ categories: Set<AppCategory>) {
-        let groups = organizationGroups.filter { categories.contains($0.id) }
+    func organize(excluding excluded: Set<AppCategory>) {
+        let plan = organizationPlan(excluding: excluded)
+        let groups = plan.groups.filter { !excluded.contains($0.id) }
         guard !groups.isEmpty else { return }
-        let previous = (arrangement, options.sort, page)
-        var pages = homePages
-        for group in groups {
-            let ids = group.members.map(\.id)
-            if let destination = group.destination,
-               let index = arrangement.folders.firstIndex(where: { $0.id == destination }) {
-                arrangement.folders[index].appIDs.append(contentsOf: ids)
-            } else {
-                let folder = AppFolder(id: "folder:" + UUID().uuidString, name: group.title,
-                                       appIDs: ids, autoCategory: group.id)
-                pages.replace(ids[0], with: [folder.id])
-                arrangement.folders.append(folder)
-            }
-            for id in ids { pages.remove(id) }
+        let previous = (layout: arrangement, sort: options.sort, page: page)
+        let previousUndo = beforeOrganization
+        let retainedIDs = Set(plan.retained.map(\.id))
+        let removed = arrangement.folders.filter { !retainedIDs.contains($0.id) }
+        let rebuilt = groups.map { group in
+            let id = removed.first { $0.autoCategory == group.id }?.id ?? "folder:" + UUID().uuidString
+            return AppFolder(id: id, name: group.title, appIDs: group.members.map(\.id), autoCategory: group.id)
         }
+
+        var pages = homePages
+        for folder in removed { pages.remove(folder.id) }
+        let regrouped = Set(rebuilt.flatMap(\.appIDs))
+        for id in regrouped { pages.remove(id) }
+        for folder in rebuilt { pages.move(folder.id, to: pages.groups.count - 1) }
+
+        // Hidden or unavailable members of dissolved folders stay off the grid
+        // until unhidden or rediscovered by a later scan.
+        arrangement.folders = plan.retained + rebuilt
+        arrangement.order += removed.flatMap(\.appIDs).filter { !regrouped.contains($0) }
         query = ""
         openFolderID = nil
         swipe.reset()
         page = 0
         savePages(pages)
-        // A later layout edit invalidates this snapshot in persist().
-        beforeOrganization = previous
+        // A repeated, unchanged run must not replace the original undo snapshot.
+        beforeOrganization = arrangement == previous.layout && options.sort == previous.sort ? previousUndo : previous
     }
 
     var canUndoOrganization: Bool { beforeOrganization != nil }

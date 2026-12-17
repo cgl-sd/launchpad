@@ -797,14 +797,14 @@ private struct OrganizationPreview: View {
     @State private var excluded: Set<AppCategory> = []
 
     var body: some View {
-        let groups = store.organizationGroups
+        let groups = store.organizationPlan(excluding: excluded).groups
         let selected = groups.filter { !excluded.contains($0.id) }
         let count = selected.reduce(0) { $0 + $1.members.count }
 
         VStack(spacing: 0) {
             VStack(spacing: 5) {
                 Text("自动整理").font(.system(size: 17, weight: .semibold))
-                Text("按分类归入文件夹，保留已有的手动分组")
+                Text(selected.count == groups.count ? "重新分类所有可见应用，替换现有文件夹" : "从现有分组中提取勾选的应用，按分类重新整理")
                     .font(.system(size: 12)).foregroundStyle(.secondary)
             }
             .frame(height: 68)
@@ -871,7 +871,7 @@ private struct OrganizationPreview: View {
                 Button("取消", action: close)
                     .buttonStyle(SettingsPillButtonStyle(prominent: false, accent: accent))
                 Button("整理 \(count) 个应用") {
-                    store.organize(Set(selected.map(\.id)))
+                    store.organize(excluding: excluded)
                     close()
                 }
                 .buttonStyle(SettingsPillButtonStyle(prominent: true, accent: accent))
