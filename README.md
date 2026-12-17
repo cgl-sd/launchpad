@@ -1,28 +1,20 @@
-# Launchpad
+![Launchpad · 原汁原味的 macOS 启动台](image/launchpad-banner.webp)
 
-一个贴近原生 macOS 启动台的桌面应用：熟悉的图标网格、搜索、文件夹和分页体验，打开即可上手。
+<p align="center">
+  <a href="https://github.com/cgl-sd/launchpad/releases/latest"><strong>下载最新版</strong></a>
+  &nbsp; · &nbsp; macOS 14 及以上 &nbsp; · &nbsp; Apple Silicon
+</p>
 
-![Launchpad 主界面](image/home-liquid-glass.png)
-
-![展开后的文件夹](image/folder-liquid-glass.png)
+Launchpad 把熟悉的全屏应用网格带回 Mac。你可以用触控板两指翻页，用拼音首字母搜索应用，也可以把常用应用拖进同一个文件夹。搜索栏和文件夹采用玻璃效果，背景随桌面壁纸变化。
 
 ## 下载安装
 
-到 [Releases](https://github.com/cgl-sd/launchpad/releases/latest) 下载 DMG 或 ZIP，支持 macOS 14 及以上版本（Apple Silicon）。
+在 [Releases](https://github.com/cgl-sd/launchpad/releases/latest) 下载 **DMG** 或 **ZIP**。打开磁盘映像或解压后，将 `Launchpad.app` 拖入「应用程序」文件夹。
 
-> 发布包使用 ad-hoc 签名。首次打开如被系统拦截，请在 Finder 中右键应用并选择「打开」。
+> 当前发布包采用 ad-hoc 签名，未经 Apple 公证。首次打开时，macOS 可能会提示无法验证开发者。
 
-## 使用
+## 界面预览
 
-- 点击 Dock 图标或按 ⌃⌥空格打开启动台，按 Esc 或点击空白处收起。
-- 直接输入应用名搜索，按回车打开第一个结果。
-- 拖动图标可以排序或创建文件夹。
-- 按 ⌘, 打开设置，可调整布局、自动整理、背景和快捷键。
+![Launchpad 主界面，顶部为搜索栏，下方为分页应用网格](image/home-liquid-glass.png)
 
-## 从源码运行
-
-需要 macOS 14 及以上版本和 Swift 6 工具链。
-
-```sh
-./script/build_and_run.sh
-```
+![文件夹展开后的玻璃面板与应用图标](image/folder-liquid-glass.png)
