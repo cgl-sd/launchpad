@@ -49,13 +49,6 @@ struct WallpaperBrightness {
 }
 
 enum DesktopBackdrop {
-    static func blurredWallpaper(at url: URL) -> CGImage? {
-        guard let source = CGImageSourceCreateWithURL(
-            url as CFURL, [kCGImageSourceShouldCache: false] as CFDictionary
-        ) else { return nil }
-        return blurredImage(from: source, index: CGImageSourceGetPrimaryImageIndex(source))
-    }
-
     fileprivate static func blurredImage(from source: CGImageSource, index: Int) -> CGImage? {
         guard let thumbnail = CGImageSourceCreateThumbnailAtIndex(source, index, [
             kCGImageSourceCreateThumbnailFromImageAlways: true,

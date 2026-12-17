@@ -73,14 +73,10 @@ final class DeckStore {
     var searchBarFrame: CGRect = .zero
     var paginationFrame: CGRect = .zero
     var folderTitleFrame: CGRect = .zero
-    private(set) var draggingItemID: String?
-    private(set) var dropTarget: DeckDropTarget?
     var homeColumns = 7
     var homeCapacity = 35
     var screenTopInset: CGFloat = 0
     private(set) var pendingPage = false
-    private(set) var mergeTargetID: String?
-    private(set) var dragOriginPage: Int?
     var folderColumns = 4
     var folderCapacity = 16
     var showCount = 0
@@ -131,10 +127,6 @@ final class DeckStore {
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     var isScanning: Bool { refreshTask != nil }
-    @ObservationIgnored private var edgePagingTask: Task<Void, Never>?
-    @ObservationIgnored private var edgePagingDirection = 0
-    @ObservationIgnored private var mergeTask: Task<Void, Never>?
-    @ObservationIgnored private var dragExitTask: Task<Void, Never>?
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -156,7 +148,6 @@ final class DeckStore {
     var openFolder: AppFolder? { arrangement.folders.first { $0.id == openFolderID } }
     var isPaged: Bool { isBrowsingFolder || options.browsing == .pages }
     var canArrange: Bool { !isSearching }
-    var draggingFolder: Bool { draggingItemID?.hasPrefix("folder:") == true }
     var hiddenApps: [InstalledApp] { apps.filter { hiddenIDs.contains($0.id) } }
     private var visibleAppIDs: Set<String> { Set(apps.filter { !hiddenIDs.contains($0.id) }.map(\.id)) }
     var columns: Int { isBrowsingFolder ? folderColumns : homeColumns }
@@ -296,7 +287,8 @@ final class DeckStore {
         isPresented = false
         isClosing = false
         swipe.reset()
-        clearDragState()
+        drag.reset()
+        finishPendingPageIfUnused()
         if !options.rememberPage { page = 0 }
         showCount += 1
         // New apps may be installed or dragged into /Applications between
@@ -527,11 +519,6 @@ final class DeckStore {
         groupApps([appID], into: folderID)
     }
 
-    func moveOutOfFolder(_ appID: String) {
-        guard let folder = arrangement.folders.first(where: { $0.appIDs.contains(appID) }) else { return }
-        extractApps([appID], from: folder.id)
-    }
-
     @discardableResult
     func drop(_ source: String, on target: DeckItem, position: DropPosition) -> Bool {
         guard canDrop(source, on: target, position: position) else { return false }
@@ -560,86 +547,6 @@ final class DeckStore {
         return true
     }
 
-    @discardableResult
-    func moveToPage(_ source: String, page targetPage: Int, append: Bool = false) -> Bool {
-        guard openFolderID == nil, !isSearching else { return false }
-        var pages = homePages
-        guard let origin = pages.page(of: source), (0...pages.groups.count).contains(targetPage),
-              origin != targetPage || append else { return false }
-        if options.autoFill {
-            guard targetPage < pages.groups.count else { return false }
-            moveItems([source], toPage: targetPage, slot: append ? nil : 0)
-            return true
-        }
-        let anchor = !append && targetPage < pages.groups.count ? pages.groups[targetPage].first : nil
-        pages.move(source, to: targetPage, before: anchor)
-        savePages(pages, following: source)
-        return true
-    }
-
-    func beginDragging(_ id: String) {
-        keepDraggingActive()
-        cancelDropEdgePaging()
-        swipe.reset()
-        dragOriginPage = currentPage
-        draggingItemID = id
-        updateDropTarget(nil)
-        // A drag can be cancelled before it reaches its first destination.
-        if NSEvent.pressedMouseButtons & 1 != 0 { finishDraggingAfterExit() }
-    }
-
-    func keepDraggingActive() {
-        dragExitTask?.cancel()
-        dragExitTask = nil
-    }
-
-    func updateDropTarget(_ target: DeckDropTarget?) {
-        keepDraggingActive()
-        guard dropTarget != target else { return }
-        dropTarget = target
-        mergeTask?.cancel()
-        mergeTargetID = nil
-        guard let target, target.position == .inside else { return }
-        // Briefly crossing an icon should not flash a folder preview.
-        mergeTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(170))
-            guard !Task.isCancelled, self?.dropTarget == target else { return }
-            self?.mergeTargetID = target.id
-        }
-    }
-
-    func clearDropTarget(_ id: String) {
-        if dropTarget?.id == id { updateDropTarget(nil) }
-    }
-
-    func clearDragState() {
-        dragExitTask?.cancel()
-        dragExitTask = nil
-        draggingItemID = nil
-        dragOriginPage = nil
-        updateDropTarget(nil)
-        cancelDropEdgePaging()
-        drag.reset()
-        finishPendingPageIfUnused()
-    }
-
-    func finishDraggingAfterExit() {
-        cancelDropEdgePaging()
-        guard dropTarget == nil else {
-            keepDraggingActive()
-            return
-        }
-        dragExitTask?.cancel()
-        dragExitTask = Task { [weak self] in
-            // During a page turn there can be a gap with no registered destination.
-            repeat {
-                try? await Task.sleep(for: .milliseconds(180))
-            } while !Task.isCancelled && NSEvent.pressedMouseButtons & 1 != 0
-            guard let self, !Task.isCancelled, self.draggingItemID != nil, self.dropTarget == nil else { return }
-            self.clearDragState()
-        }
-    }
-
     func canDrop(_ sourceID: String, on target: DeckItem, position: DropPosition) -> Bool {
         guard sourceID != target.id, canArrange,
               items.contains(where: { $0.id == target.id }) else { return false }
@@ -655,46 +562,11 @@ final class DeckStore {
     }
 
     func canTurnDuringDrag(_ step: Int) -> Bool {
-        let activeDrag = draggingItemID != nil || drag.isDragging
-        let origin = drag.isDragging ? drag.originPage : dragOriginPage
-        guard activeDrag, isPaged, canArrange, step != 0 else { return false }
+        guard drag.isDragging, isPaged, canArrange, step != 0 else { return false }
         let destination = currentPage + step
         if (0..<pageCount).contains(destination) { return true }
         return !options.autoFill && !isBrowsingFolder && !pendingPage && destination == pageCount
-            && (activeRanges.last?.count != 1 || origin != currentPage)
-    }
-
-    func updateDropEdge(_ direction: Int?) {
-        let step: Int
-        switch direction {
-        case -1: step = -1
-        case 1: step = 1
-        default: step = 0
-        }
-        guard canTurnDuringDrag(step) else {
-            cancelDropEdgePaging()
-            return
-        }
-        if edgePagingDirection == step && edgePagingTask != nil { return }
-        edgePagingTask?.cancel()
-        edgePagingDirection = step
-        let deadline = ContinuousClock.now.advanced(by: .milliseconds(450))
-        edgePagingTask = Task { [weak self] in
-            try? await Task.sleep(until: deadline, clock: .continuous)
-            guard let self, !Task.isCancelled, self.draggingItemID != nil else { return }
-            let destination = self.currentPage + step
-            self.edgePagingTask = nil
-            self.edgePagingDirection = 0
-            guard self.canTurnDuringDrag(step) else { return }
-            if destination == self.pageCount { self.pendingPage = true }
-            self.setPage(destination)
-        }
-    }
-
-    func cancelDropEdgePaging() {
-        edgePagingTask?.cancel()
-        edgePagingTask = nil
-        edgePagingDirection = 0
+            && (activeRanges.last?.count != 1 || drag.originPage != currentPage)
     }
 
     private var homePages: DeckPages {

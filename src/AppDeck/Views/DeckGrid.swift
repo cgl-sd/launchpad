@@ -97,7 +97,7 @@ struct DeckGrid: View {
         let retained: Int? = if isActive {
             store.drag.isActive && store.drag.inFolder == folder
                 ? store.drag.originPage
-                : store.dragOriginPage
+                : nil
         } else {
             nil
         }

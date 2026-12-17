@@ -13,8 +13,7 @@ struct DeckTile: View {
 
     var body: some View {
         let isHiddenForDrag = store.drag.movingSet.contains(item.id)
-            || store.draggingItemID == item.id
-        let isMerging = store.drag.mergeTargetID == item.id || store.mergeTargetID == item.id
+        let isMerging = store.drag.mergeTargetID == item.id
         let mergeScale: CGFloat = switch item {
         case .app: 0.90
         case .folder: 1.08

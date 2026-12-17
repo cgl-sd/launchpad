@@ -324,7 +324,8 @@ final class DeckWindowController {
     private func finishDismissal(reactivatePrevious: Bool) {
         pointerState = .idle
         store.pressedItemID = nil
-        store.clearDragState()
+        store.drag.reset()
+        store.finishPendingPageIfUnused()
         store.swipe.reset()
         stopWallpaperUpdates()
         dockBackdrop?.orderOut(nil)
