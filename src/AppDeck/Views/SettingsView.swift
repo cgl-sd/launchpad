@@ -14,6 +14,7 @@ final class ShortcutRecording {
 final class SettingsNavigation {
     var section: SettingsSection = .general
     let updates = UpdateChecker()
+    var presentationCount = 0
 }
 
 enum SettingsSection: String, CaseIterable, Identifiable {
@@ -52,8 +53,11 @@ struct SettingsView: View {
     let resetShortcut: () -> Void
     let close: () -> Void
 
-    @State private var loginEnabled = false
+    @State private var loginState: LoginItemState = .off
+    @State private var loginLocationAllowed = LoginItemService.isInstalledInApplications
+    @State private var messageTitle = "Launchpad 设置"
     @State private var message: String?
+    @State private var opensLoginSettings = false
     @State private var confirmingReset = false
     @State private var isImportingLayout = false
     @State private var pendingImportURL: URL?
@@ -70,6 +74,10 @@ struct SettingsView: View {
         case .advanced: 10
         default: 18
         }
+    }
+
+    private var automaticRows: Int {
+        max(1, store.homeCapacity / max(1, store.homeColumns))
     }
 
     private var preferences: some View {
@@ -124,11 +132,23 @@ struct SettingsView: View {
         .environment(\.colorScheme, .light)
         .preferredColorScheme(.light)
         .foregroundStyle(primaryInk)
-        .onAppear { readLoginStatus() }
-        .alert("Launchpad 设置", isPresented: Binding(
-            get: { message != nil }, set: { if !$0 { message = nil } }
+        .task(id: navigation.presentationCount) { readLoginStatus() }
+        .alert(messageTitle, isPresented: Binding(
+            get: { message != nil },
+            set: {
+                if !$0 {
+                    message = nil
+                    opensLoginSettings = false
+                }
+            }
         )) {
-            Button("好", role: .cancel) {}
+            if opensLoginSettings {
+                Button("打开登录项设置") {
+                    opensLoginSettings = false
+                    LoginItemService.openSystemSettings()
+                }
+            }
+            Button("好", role: .cancel) { opensLoginSettings = false }
         } message: {
             Text(message ?? "")
         }
@@ -197,14 +217,47 @@ struct SettingsView: View {
                     Text("开机自动启动")
                     Spacer()
                     Toggle("", isOn: Binding(
-                        get: { loginEnabled },
+                        get: { loginState.isOn },
                         set: { updateLoginItem($0) }
                     ))
                     .labelsHidden()
                     .toggleStyle(.switch)
                     .tint(accent)
                     .controlSize(.regular)
+                    .disabled(!loginLocationAllowed)
+                    .accessibilityLabel(Text("开机自动启动"))
                 }
+            }
+            if !loginLocationAllowed {
+                HStack(spacing: 10) {
+                    Image(systemName: "folder.badge.questionmark")
+                        .foregroundStyle(Color(red: 0.76, green: 0.40, blue: 0.02))
+                    Text("请先将 Launchpad 移入“应用程序”文件夹，再开启开机自动启动。")
+                        .foregroundStyle(secondaryInk)
+                }
+                .font(.system(size: 11.5, weight: .medium))
+                .padding(10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            if loginState.needsApproval {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(Color(red: 0.76, green: 0.40, blue: 0.02))
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("等待系统允许")
+                        Text("在“系统设置 → 通用 → 登录项与扩展”中允许 Launchpad 后才会生效。")
+                            .foregroundStyle(secondaryInk)
+                    }
+                    Spacer()
+                    Button("打开登录项设置") {
+                        LoginItemService.openSystemSettings()
+                    }
+                    .buttonStyle(SettingsPillButtonStyle(prominent: true, accent: accent))
+                }
+                .font(.system(size: 11.5, weight: .medium))
+                .padding(10)
+                .background(Color.orange.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
 
             SettingsBlock(title: "快捷键") {
@@ -255,13 +308,15 @@ struct SettingsView: View {
                     Spacer()
                     Toggle("", isOn: $store.options.clickOutsideToClose)
                         .labelsHidden().toggleStyle(.switch).tint(accent)
+                        .accessibilityLabel(Text("点击空白处收起"))
                 }
                 SettingsDivider()
                 SettingsRow {
-                    Text("记住上次所在页面")
+                    Text("收起后保留当前页")
                     Spacer()
                     Toggle("", isOn: $store.options.rememberPage)
                         .labelsHidden().toggleStyle(.switch).tint(accent)
+                        .accessibilityLabel(Text("收起后保留当前页"))
                 }
             }
         }
@@ -295,6 +350,16 @@ struct SettingsView: View {
                 }
                 SettingsDivider()
                 SettingsRow {
+                    Text("图标大小")
+                    Spacer()
+                    Picker("图标大小", selection: $store.options.density) {
+                        ForEach(DeckDensity.allCases) { density in Text(density.title).tag(density) }
+                    }
+                    .labelsHidden().pickerStyle(.menu).frame(width: 132)
+                    .accessibilityLabel(Text("图标大小"))
+                }
+                SettingsDivider()
+                SettingsRow {
                     Text("浏览样式")
                     Spacer()
                     HStack(spacing: 12) {
@@ -315,17 +380,20 @@ struct SettingsView: View {
                 SettingsRow {
                     Text("网格布局")
                     Spacer()
-                    Stepper(value: $store.options.columnOverride, in: 4...9) {
-                        Text("\(store.options.columnOverride == 0 ? 7 : store.options.columnOverride) 列")
+                    Stepper(value: Binding(
+                        get: { store.options.preferredColumns ?? store.homeColumns },
+                        set: { store.options.preferredColumns = $0 }
+                    ), in: 1...9) {
+                        Text("\(store.options.preferredColumns ?? store.homeColumns) 列")
                             .monospacedDigit()
                             .frame(width: 32)
                     }
                     .controlSize(.small)
                     Stepper(value: Binding(
-                        get: { store.options.preferredRows ?? 5 },
+                        get: { store.options.preferredRows ?? automaticRows },
                         set: { store.options.rowOverride = $0 }
-                    ), in: 2...5) {
-                        Text("\(store.options.preferredRows ?? 5) 行")
+                    ), in: 1...5) {
+                        Text("\(store.options.preferredRows ?? automaticRows) 行")
                             .monospacedDigit()
                             .frame(width: 32)
                     }
@@ -333,10 +401,22 @@ struct SettingsView: View {
                 }
                 SettingsDivider()
                 SettingsRow {
+                    Text("网格大小")
+                    Spacer()
+                    Button("恢复自动") {
+                        store.options.preferredColumns = nil
+                        store.options.preferredRows = nil
+                    }
+                    .buttonStyle(SettingsPillButtonStyle(prominent: false, accent: accent))
+                    .disabled(store.options.preferredColumns == nil && store.options.preferredRows == nil)
+                }
+                SettingsDivider()
+                SettingsRow {
                     Text("自动补位")
                     Spacer()
                     Toggle("自动补位", isOn: $store.options.autoFill)
                         .labelsHidden().toggleStyle(.switch).tint(accent)
+                        .accessibilityLabel(Text("自动补位"))
                 }
                 SettingsDivider()
                 SettingsRow {
@@ -362,6 +442,7 @@ struct SettingsView: View {
                         set: { store.options.showNames = !$0 }
                     ))
                     .labelsHidden().toggleStyle(.switch).tint(accent)
+                    .accessibilityLabel(Text("隐藏应用名称"))
                 }
             }
             .background(card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -443,6 +524,7 @@ struct SettingsView: View {
                         }
                         .buttonStyle(.plain)
                         .help("移除应用来源")
+                        .accessibilityLabel(Text("移除应用来源：\(source.lastPathComponent)"))
                     }
                     .padding(.horizontal, 12)
                     .frame(minHeight: 48)
@@ -466,6 +548,8 @@ struct SettingsView: View {
                         Image(systemName: "plus").frame(width: 32, height: 28)
                     }
                     .buttonStyle(.plain)
+                    .help("添加应用来源")
+                    .accessibilityLabel(Text("添加应用来源"))
                     Spacer()
                 }
                 .padding(.horizontal, 8)
@@ -479,6 +563,7 @@ struct SettingsView: View {
                     Spacer()
                     Toggle("", isOn: $store.options.showHiddenInSearch)
                         .labelsHidden().toggleStyle(.switch).tint(accent)
+                        .accessibilityLabel(Text("在搜索结果中显示隐藏应用"))
                 }
             }
 
@@ -525,8 +610,9 @@ struct SettingsView: View {
                 SettingsRow {
                     Text("重新扫描应用")
                     Spacer()
-                    Button("立即扫描") { store.refresh(force: true) }
+                    Button(store.isScanning ? "扫描中…" : "立即扫描") { store.refresh(force: true) }
                         .buttonStyle(SettingsPillButtonStyle(prominent: false, accent: accent))
+                        .disabled(store.isScanning)
                 }
                 SettingsDivider()
                 SettingsRow {
@@ -551,7 +637,12 @@ struct SettingsView: View {
 
             SettingsBlock(title: "快捷键") {
                 SettingsRow {
-                    Text("全局快捷键")
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("全局快捷键")
+                        if let error = recording.error {
+                            Text(error).font(.system(size: 10)).foregroundStyle(.red)
+                        }
+                    }
                     Spacer()
                     Button {
                         startRecording()
@@ -663,7 +754,7 @@ struct SettingsView: View {
                 confirmingImport = true
             } else {
                 do { try store.exportLayout(to: url) }
-                catch { message = error.localizedDescription }
+                catch { showMessage(error.localizedDescription) }
             }
         }
     }
@@ -674,7 +765,7 @@ struct SettingsView: View {
         Task { @MainActor in
             defer { isImportingLayout = false }
             do { try await store.importLayout(from: url) }
-            catch { message = error.localizedDescription }
+            catch { showMessage(error.localizedDescription) }
         }
     }
 
@@ -685,24 +776,36 @@ struct SettingsView: View {
     }
 
     private func readLoginStatus() {
-        let status = SMAppService.mainApp.status
-        loginEnabled = status == .enabled || status == .requiresApproval
+        loginLocationAllowed = LoginItemService.isInstalledInApplications
+        loginState = loginLocationAllowed ? LoginItemService.state : .off
     }
 
     private func updateLoginItem(_ enabled: Bool) {
-        do {
-            if enabled {
-                try SMAppService.mainApp.register()
-                if SMAppService.mainApp.status == .requiresApproval {
-                    message = "请在系统设置的「登录项」中允许 Launchpad。"
-                }
-            } else {
-                try SMAppService.mainApp.unregister()
-            }
-        } catch {
-            message = error.localizedDescription
+        guard loginLocationAllowed else {
+            loginState = .off
+            showMessage("请先将 Launchpad 移入“应用程序”文件夹，再开启开机自动启动。", title: "开机自动启动")
+            return
         }
-        readLoginStatus()
+        do {
+            let status = try LoginItemService.setEnabled(enabled)
+            loginState = LoginItemState(status: status)
+            if loginState.needsApproval {
+                let issue = LoginItemIssue.requiresApproval
+                showMessage(issue.localizedDescription, title: "开机自动启动", opensLoginSettings: true)
+            }
+        } catch let issue as LoginItemIssue {
+            loginState = LoginItemService.state
+            showMessage(issue.localizedDescription, title: "开机自动启动", opensLoginSettings: issue.opensLoginSettings)
+        } catch {
+            loginState = LoginItemService.state
+            showMessage(error.localizedDescription, title: "开机自动启动")
+        }
+    }
+
+    private func showMessage(_ text: String, title: String = "Launchpad 设置", opensLoginSettings: Bool = false) {
+        messageTitle = title
+        self.opensLoginSettings = opensLoginSettings
+        message = text
     }
 }
 

@@ -68,14 +68,14 @@ struct DeckFolderPanel: View {
                 .font(.system(size: 26, weight: .medium))
                 .frame(width: min(layout.trayRect.width, 420), height: 35)
                 .position(layout.titleCenter)
-                .onAppear {
-                    let w = min(layout.trayRect.width, 420)
-                    store.folderTitleFrame = CGRect(
-                        x: layout.titleCenter.x - w / 2,
-                        y: layout.titleCenter.y - 22,
-                        width: w,
-                        height: 44
-                    )
+                .background {
+                    GeometryReader { geometry in
+                        let frame = geometry.frame(in: .named("deckRoot"))
+                        let hitFrame = frame.insetBy(dx: -4, dy: -6)
+                        Color.clear
+                            .onAppear { store.folderTitleFrame = hitFrame }
+                            .onChange(of: frame) { _, _ in store.folderTitleFrame = hitFrame }
+                    }
                 }
                 .onDisappear { store.folderTitleFrame = .zero }
 

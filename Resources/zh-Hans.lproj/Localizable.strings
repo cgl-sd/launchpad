@@ -10,6 +10,7 @@
 "Close" = "关闭";
 "Quit Launchpad" = "退出 Launchpad";
 "Couldn’t open app" = "无法打开应用";
+"Couldn’t restart Launchpad." = "无法重新启动 Launchpad。";
 "Could not open %@." = "无法打开「%@」。";
 "OK" = "好";
 "Open" = "打开";
@@ -48,6 +49,7 @@
 "The default shortcut is unavailable." = "默认快捷键不可用。";
 "Use a function key or add a modifier to a letter or number." = "请使用功能键，或将修饰键与字母或数字组合。";
 "This shortcut is already in use." = "此快捷键已被占用。";
+"This shortcut is reserved by macOS or Launchpad." = "该组合已被 macOS 或 Launchpad 占用，请换一个快捷键。";
 "Apps" = "应用";
 "Cancel" = "取消";
 "Show in launcher" = "在启动器中显示";

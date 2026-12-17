@@ -126,7 +126,8 @@ final class DeckStore {
     }
 
     @ObservationIgnored private let defaults: UserDefaults
-    @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    // Observable so `isScanning` refreshes SwiftUI while a catalog scan runs.
+    private var refreshTask: Task<Void, Never>?
     var isScanning: Bool { refreshTask != nil }
 
     init(defaults: UserDefaults = .standard) {
@@ -135,8 +136,17 @@ final class DeckStore {
         let savedLayout = defaults.data(forKey: Self.storageKey)
             .flatMap { try? decoder.decode(Arrangement.self, from: $0) }
         arrangement = savedLayout.flatMap { $0.isValid ? $0 : nil } ?? Arrangement()
-        options = defaults.data(forKey: "AppDeck.options.v1")
-            .flatMap { try? decoder.decode(DeckOptions.self, from: $0) } ?? DeckOptions()
+        let savedOptions = defaults.data(forKey: "AppDeck.options.v1")
+        if let savedOptions, let decoded = try? decoder.decode(DeckOptions.self, from: savedOptions) {
+            options = decoded
+        } else {
+            if let savedOptions {
+                // DeckOptions recovers field by field; if the payload itself is
+                // unreadable, keep the raw data instead of overwriting it.
+                defaults.set(savedOptions, forKey: "AppDeck.options.corrupt.v1")
+            }
+            options = DeckOptions()
+        }
         hiddenIDs = Set(defaults.stringArray(forKey: "AppDeck.hidden.v1") ?? [])
         usage = defaults.data(forKey: "AppDeck.usage.v1")
             .flatMap { try? decoder.decode([String: AppUsage].self, from: $0) } ?? [:]
@@ -348,19 +358,7 @@ final class DeckStore {
             } else {
                 dismiss?()
             }
-            let configuration = NSWorkspace.OpenConfiguration()
-            // NSWorkspace can invoke this callback off the main actor.
-            NSWorkspace.shared.openApplication(at: app.url, configuration: configuration) { @Sendable [weak self] _, error in
-                Task { @MainActor in
-                    guard error != nil else {
-                        self?.recordLaunch(app.id)
-                        return
-                    }
-                    NotificationCenter.default.post(name: .reopenForLaunchError, object: nil)
-                    self?.launchError = String(localized: "Could not open \(app.name).")
-                    self?.refresh(force: true)
-                }
-            }
+            launch(app, activates: true)
         }
     }
 
@@ -583,6 +581,8 @@ final class DeckStore {
         let incomplete = arrangement.folders.filter { folder in
             folder.appIDs.lazy.filter(visibleAppIDs.contains).count < 2
         }
+        let previousOrder = arrangement.order
+        let previousPageStarts = arrangement.pageStarts
         if !incomplete.isEmpty {
             let incompleteIDs = Set(incomplete.map(\.id))
             for folder in incomplete { layout.replace(folder.id, with: folder.appIDs) }
@@ -590,20 +590,104 @@ final class DeckStore {
             if let openFolderID, incompleteIDs.contains(openFolderID) { self.openFolderID = nil }
         }
         let visible = layout.groups.flatMap { $0 }
-        let active = Set(visible + arrangement.folders.flatMap(\.appIDs))
-        // Retain unavailable apps for a later rescan or unhide.
-        let inactive = arrangement.order.filter { !active.contains($0) && !$0.hasPrefix("folder:") }
-        arrangement.order = visible + inactive
+        if preserveSort, options.sort != .manual {
+            // The displayed order is sorted, so it must not replace the custom
+            // order. Dissolved folders expand in place and keep their hidden or
+            // unavailable members, while new apps follow in display order.
+            arrangement.order = orderPreservingPositions(
+                previousOrder, dissolved: incomplete,
+                remainingFolders: arrangement.folders, visible: visible
+            )
+            arrangement.pageStarts = pageStartsPreservingPositions(
+                previousPageStarts, dissolved: incomplete, order: arrangement.order
+            )
+        } else {
+            let active = Set(visible + arrangement.folders.flatMap(\.appIDs))
+            // Retain unavailable apps for a later rescan or unhide.
+            let inactive = previousOrder.filter { !active.contains($0) && !$0.hasPrefix("folder:") }
+            arrangement.order = visible + inactive
+        }
         if !preserveSort, options.sort != .manual { options.sort = .manual }
         // Merges and removals can move the destination to a different page.
         let pages = options.autoFill ? homePages.groups : layout.groups.filter { !$0.isEmpty }
-        arrangement.pageStarts = pages.dropFirst().compactMap(\.first)
+        if !preserveSort || options.sort == .manual {
+            arrangement.pageStarts = pages.dropFirst().compactMap(\.first)
+        }
         if let id, let destination = pages.firstIndex(where: { $0.contains(id) }) {
             page = destination
         } else {
             page = min(page, max(0, pages.count - 1))
         }
         persist()
+    }
+
+    /// Rebuild the custom order after auto-dissolving folders under a sorted
+    /// mode: keep every surviving ID in its original relative position and
+    /// splice each dissolved folder's members in where the folder used to be.
+    private func orderPreservingPositions(
+        _ original: [String], dissolved: [AppFolder],
+        remainingFolders: [AppFolder], visible: [String]
+    ) -> [String] {
+        let dissolvedByID = Dictionary(dissolved.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let remainingIDs = Set(remainingFolders.map(\.id))
+        let grouped = Set(remainingFolders.flatMap(\.appIDs))
+        var result: [String] = []
+        var seen = Set<String>()
+        func append(_ id: String) {
+            guard seen.insert(id).inserted else { return }
+            result.append(id)
+        }
+        for id in original {
+            if let folder = dissolvedByID[id] {
+                folder.appIDs.forEach(append)
+            } else if id.hasPrefix("folder:") {
+                if remainingIDs.contains(id) { append(id) }
+            } else if !grouped.contains(id) {
+                append(id)
+            }
+        }
+        // New or previously unplaced visible items keep the layout covered.
+        for id in visible { append(id) }
+        return result
+    }
+
+    /// Keep custom page breaks aligned with the preserved custom order. A break
+    /// that belonged to a dissolved folder moves to its first member.
+    private func pageStartsPreservingPositions(
+        _ original: [String]?, dissolved: [AppFolder], order: [String]
+    ) -> [String]? {
+        guard let original else { return nil }
+        let dissolvedByID = Dictionary(dissolved.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let orderIDs = Set(order)
+        var seen = Set<String>()
+        var result: [String] = []
+        for id in original {
+            let mapped = dissolvedByID[id].flatMap { $0.appIDs.first } ?? id
+            guard orderIDs.contains(mapped), seen.insert(mapped).inserted else { continue }
+            result.append(mapped)
+        }
+        return result
+    }
+
+    /// Launch one app and record it only after NSWorkspace reports success.
+    /// Failures use the same alert, reopen notification and rescan as a
+    /// single open, so every app in a multi-selection is handled the same way.
+    private func launch(_ app: InstalledApp, activates: Bool) {
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = activates
+        // NSWorkspace can invoke this callback off the main actor.
+        NSWorkspace.shared.openApplication(at: app.url, configuration: configuration) { @Sendable [weak self] _, error in
+            Task { @MainActor in
+                guard let self else { return }
+                guard error != nil else {
+                    self.recordLaunch(app.id)
+                    return
+                }
+                NotificationCenter.default.post(name: .reopenForLaunchError, object: nil)
+                self.launchError = String(localized: "Could not open \(app.name).")
+                self.refresh(force: true)
+            }
+        }
     }
 
     private func recordLaunch(_ id: String) {
@@ -830,9 +914,7 @@ extension DeckStore {
     func openApps(_ apps: [InstalledApp]) {
         guard let last = apps.last else { return }
         for app in apps.dropLast() {
-            let config = NSWorkspace.OpenConfiguration()
-            config.activates = false
-            NSWorkspace.shared.openApplication(at: app.url, configuration: config) { _, _ in }
+            launch(app, activates: false)
         }
         activate(.app(last))
     }

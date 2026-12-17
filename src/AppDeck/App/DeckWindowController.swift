@@ -72,19 +72,19 @@ final class DeckWindowController {
     }
 
     func show() {
-        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        var previousAppBeforeInterruption: NSRunningApplication?
         if store.isClosing {
-            store.isClosing = false
-            window.ignoresMouseEvents = false
-            withAnimation(reduceMotion ? .easeOut(duration: 0.12) : .easeOut(duration: 0.20)) {
-                store.isPresented = true
-            }
-            fadeWindows(to: 1, duration: reduceMotion ? 0.09 : 0.16)
-            return
+            // Finish the interrupted dismissal first so the next presentation
+            // goes through prepareToShow() and cannot inherit stale selection,
+            // query, folder, presentation count or a stuck launching icon.
+            previousAppBeforeInterruption = previousApp
+            finishDismissal(reactivatePrevious: false)
         }
         guard !window.isVisible else { return }
         let frontmost = NSWorkspace.shared.frontmostApplication
-        previousApp = frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier ? nil : frontmost
+        previousApp = frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+            ? previousAppBeforeInterruption
+            : frontmost
         store.prepareToShow()
         pointerState = .idle
         let presentation = store.showCount
@@ -299,7 +299,14 @@ final class DeckWindowController {
 
     func dismiss(reactivatePrevious: Bool = true, animated: Bool = true) {
         guard window.isVisible else { return }
-        if let settingsWindow, settingsWindow.attachedSheet == nil { settingsWindow.close() }
+        if let settingsWindow {
+            // A file panel or confirmation sheet must not keep a statusBar-level
+            // settings window alive after the launcher itself has been dismissed.
+            if let sheet = settingsWindow.attachedSheet {
+                settingsWindow.endSheet(sheet, returnCode: .cancel)
+            }
+            settingsWindow.close()
+        }
         pointerState = .idle
         store.pressedItemID = nil
         if animated {
@@ -462,6 +469,12 @@ final class DeckWindowController {
         }
         if store.isRenamingFolder {
             return event
+        }
+        // The visible track is translated while a swipe settles, but hit testing
+        // uses the destination page's static slots. Ignore tile/blank clicks
+        // until the track stops so a click cannot open the wrong app or dismiss.
+        if store.swipe.isSwiping || store.swipe.departure != nil {
+            return nil
         }
 
         let inFolder = store.isBrowsingFolder
@@ -756,10 +769,14 @@ final class DeckWindowController {
         if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "a",
            !(window.firstResponder is NSTextView), !store.isRenamingFolder {
             store.selectedIndex = nil
-            store.selectedIDs = Set(store.items[store.activeRanges[store.currentPage]].map(\.id))
+            let ranges = store.activeRanges
+            if ranges.indices.contains(store.currentPage) {
+                store.selectedIDs = Set(store.items[ranges[store.currentPage]].map(\.id))
+            }
             return nil
         }
         if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "f" {
+            guard !store.isRenamingFolder else { return event }
             store.openFolderID = nil
             NotificationCenter.default.post(name: .focusDeckSearch, object: nil)
             return nil

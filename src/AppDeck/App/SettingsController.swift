@@ -14,6 +14,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
     private var window: NSWindow?
     private var eventMonitor: Any?
     private let recording = ShortcutRecording()
+    var isRecordingShortcut: Bool { recording.active }
 
     init(store: DeckStore, setShortcut: @escaping (DeckShortcut?) -> Bool) {
         self.store = store
@@ -55,6 +56,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
             self.window = panel
         }
         guard let window else { return }
+        navigation.presentationCount &+= 1
         if window.parent == nil {
             window.level = parent.level
             window.setFrameOrigin(NSPoint(
@@ -122,6 +124,10 @@ final class SettingsController: NSObject, NSWindowDelegate {
                   let characters = event.charactersIgnoringModifiers,
                   let first = characters.first, first.isASCII && (first.isLetter || first.isNumber || first == " ") else {
                 recording.error = String(localized: "Use a function key or add a modifier to a letter or number.")
+                return nil
+            }
+            if ShortcutPolicy.isReserved(modifiers: flags, characters: event.charactersIgnoringModifiers) {
+                recording.error = String(localized: "This shortcut is reserved by macOS or Launchpad.")
                 return nil
             }
             title = first == " " ? "Space" : characters.uppercased()

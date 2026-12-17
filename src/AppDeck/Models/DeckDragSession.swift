@@ -146,6 +146,7 @@ final class DeckDragSession {
         guard phase == .dragging, item != nil else { return }
         if movingIDs.count > 1, store.currentPage == originPage,
            hypot(pointer.x - startPoint.x, pointer.y - startPoint.y) < iconSize * 0.5 {
+            store.finishPendingPageIfUnused()
             cancel(reduceMotion: reduceMotion)
             return
         }

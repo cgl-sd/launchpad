@@ -145,33 +145,88 @@ struct DeckOptions: Codable {
         case showHiddenInSearch, clickOutsideToClose, rememberPage, extraSources, shortcut
     }
 
-    // Options are saved independently from the layout. decodeIfPresent keeps a
-    // missing or newly added key from invalidating the user's entire settings file.
+    // Options are saved independently from the layout. Each field decodes on its
+    // own so one unknown enum, wrong type or out-of-range number only falls back
+    // for that field instead of replacing every other valid setting.
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        display = try container.decodeIfPresent(DisplayMode.self, forKey: .display) ?? .withDock
-        browsing = try container.decodeIfPresent(BrowsingMode.self, forKey: .browsing) ?? .pages
-        density = try container.decodeIfPresent(DeckDensity.self, forKey: .density) ?? .comfortable
-        sort = try container.decodeIfPresent(DeckSort.self, forKey: .sort) ?? .manual
-        reverseSort = try container.decodeIfPresent(Bool.self, forKey: .reverseSort) ?? false
-        displayScreen = try container.decodeIfPresent(DeckScreen.self, forKey: .displayScreen) ?? .pointer
-        corner = try container.decodeIfPresent(HotCorner.self, forKey: .corner) ?? .off
-        showNames = try container.decodeIfPresent(Bool.self, forKey: .showNames) ?? true
-        iconScale = try container.decodeIfPresent(Double.self, forKey: .iconScale)
-        preferredColumns = try container.decodeIfPresent(Int.self, forKey: .preferredColumns)
-        preferredRows = try container.decodeIfPresent(Int.self, forKey: .preferredRows)
-        fillsPageGaps = try container.decodeIfPresent(Bool.self, forKey: .fillsPageGaps)
-        frostedBackground = try container.decodeIfPresent(Bool.self, forKey: .frostedBackground) ?? false
-        usesWallpaper = try container.decodeIfPresent(Bool.self, forKey: .usesWallpaper)
-        wallpaperDim = try container.decodeIfPresent(Double.self, forKey: .wallpaperDim)
-        wallpaperOpacityAmount = try container.decodeIfPresent(Double.self, forKey: .wallpaperOpacityAmount)
-        hidesDock = try container.decodeIfPresent(Bool.self, forKey: .hidesDock)
-        backgroundOpacity = try container.decodeIfPresent(Double.self, forKey: .backgroundOpacity) ?? 0.82
-        showHiddenInSearch = try container.decodeIfPresent(Bool.self, forKey: .showHiddenInSearch) ?? false
-        clickOutsideToClose = try container.decodeIfPresent(Bool.self, forKey: .clickOutsideToClose) ?? true
-        rememberPage = try container.decodeIfPresent(Bool.self, forKey: .rememberPage) ?? true
-        extraSources = try container.decodeIfPresent([URL].self, forKey: .extraSources) ?? []
-        shortcut = try container.decodeIfPresent(DeckShortcut.self, forKey: .shortcut)
+        display = Self.value(DisplayMode.self, from: container, forKey: .display) ?? .withDock
+        browsing = Self.value(BrowsingMode.self, from: container, forKey: .browsing) ?? .pages
+        density = Self.value(DeckDensity.self, from: container, forKey: .density) ?? .comfortable
+        sort = Self.value(DeckSort.self, from: container, forKey: .sort) ?? .manual
+        reverseSort = Self.value(Bool.self, from: container, forKey: .reverseSort) ?? false
+        displayScreen = Self.value(DeckScreen.self, from: container, forKey: .displayScreen) ?? .pointer
+        corner = Self.value(HotCorner.self, from: container, forKey: .corner) ?? .off
+        showNames = Self.value(Bool.self, from: container, forKey: .showNames) ?? true
+        iconScale = Self.clamped(Self.value(Double.self, from: container, forKey: .iconScale), to: 0.72...1.26)
+        preferredColumns = Self.clampedOverride(
+            Self.value(Int.self, from: container, forKey: .preferredColumns), to: 1...9
+        )
+        preferredRows = Self.clampedOverride(
+            Self.value(Int.self, from: container, forKey: .preferredRows), to: 1...5
+        )
+        fillsPageGaps = Self.value(Bool.self, from: container, forKey: .fillsPageGaps)
+        frostedBackground = Self.value(Bool.self, from: container, forKey: .frostedBackground) ?? false
+        usesWallpaper = Self.value(Bool.self, from: container, forKey: .usesWallpaper)
+        wallpaperDim = Self.clamped(Self.value(Double.self, from: container, forKey: .wallpaperDim), to: 0.05...0.7)
+        wallpaperOpacityAmount = Self.clamped(
+            Self.value(Double.self, from: container, forKey: .wallpaperOpacityAmount), to: 0...1
+        )
+        hidesDock = Self.value(Bool.self, from: container, forKey: .hidesDock)
+        backgroundOpacity = Self.clamped(
+            Self.value(Double.self, from: container, forKey: .backgroundOpacity), to: 0.30...0.95
+        ) ?? 0.82
+        showHiddenInSearch = Self.value(Bool.self, from: container, forKey: .showHiddenInSearch) ?? false
+        clickOutsideToClose = Self.value(Bool.self, from: container, forKey: .clickOutsideToClose) ?? true
+        rememberPage = Self.value(Bool.self, from: container, forKey: .rememberPage) ?? true
+        extraSources = Self.uniqueSources(Self.decodeSources(from: container))
+        shortcut = Self.value(DeckShortcut.self, from: container, forKey: .shortcut)
+    }
+
+    /// Decode a single field; a wrong type or unknown value yields nil so only
+    /// that field falls back to its default.
+    private static func value<T: Decodable>(
+        _ type: T.Type, from container: KeyedDecodingContainer<CodingKeys>, forKey key: CodingKeys
+    ) -> T? {
+        try? container.decodeIfPresent(type, forKey: key)
+    }
+
+    private static func clamped(_ value: Double?, to range: ClosedRange<Double>) -> Double? {
+        guard let value, value.isFinite else { return nil }
+        return min(max(value, range.lowerBound), range.upperBound)
+    }
+
+    /// A positive override is kept inside the range the Settings steppers
+    /// expose; `0` (and a missing key) mean automatic sizing.
+    private static func clampedOverride(_ value: Int?, to range: ClosedRange<Int>) -> Int? {
+        guard let value, value != 0 else { return nil }
+        return min(max(value, range.lowerBound), range.upperBound)
+    }
+
+    private static func decodeSources(from container: KeyedDecodingContainer<CodingKeys>) -> [URL] {
+        guard let entries = value([LossyURL].self, from: container, forKey: .extraSources) else { return [] }
+        return entries.compactMap(\.url)
+    }
+
+    /// Keep the first occurrence of each source folder so duplicates from old
+    /// or hand-edited settings never make the catalog scan the same place twice.
+    private static func uniqueSources(_ sources: [URL]) -> [URL] {
+        var seen = Set<String>()
+        return sources.filter { url in
+            let standardized = url.standardizedFileURL
+            // `standardizedFileURL` keeps a trailing slash, so compare the path
+            // as well to treat `/tmp/src` and `/tmp/src/` as the same folder.
+            let key = standardized.isFileURL ? standardized.path : standardized.absoluteString
+            return seen.insert(key).inserted
+        }
+    }
+
+    private struct LossyURL: Decodable {
+        let url: URL?
+
+        init(from decoder: Decoder) throws {
+            url = try? decoder.singleValueContainer().decode(URL.self)
+        }
     }
 
     // Older installations keep their manual page breaks until they opt in.

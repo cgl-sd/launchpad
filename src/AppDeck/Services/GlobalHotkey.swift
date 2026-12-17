@@ -61,9 +61,15 @@ final class GlobalHotkey {
     }
 
     func unregister() {
-        if let registration { UnregisterEventHotKey(registration) }
+        suspend()
         if let handler { RemoveEventHandler(handler) }
-        registration = nil
         handler = nil
+    }
+
+    /// Releases only the Carbon registration so a replacement instance can
+    /// claim the same shortcut while this instance is still terminating.
+    func suspend() {
+        if let registration { UnregisterEventHotKey(registration) }
+        registration = nil
     }
 }

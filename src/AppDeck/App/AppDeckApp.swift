@@ -23,15 +23,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var cornerTimer: Timer?
     private var arrivedAtCorner: Date?
     private var triggeredCorner = false
+    private var launchedAsLoginItem = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        launchedAsLoginItem = LaunchOrigin.launchedAsLoginItem
         deck.store.startCatalog()
         if let iconURL = Bundle.main.url(forResource: "Launchpad", withExtension: "icns"),
            let icon = NSImage(contentsOf: iconURL) {
             NSApp.applicationIconImage = icon
         }
         installAppMenu()
-        let hotkey = GlobalHotkey(shortcut: deck.store.options.shortcut) { [weak self] in self?.deck.toggle() }
+        let hotkey = GlobalHotkey(shortcut: deck.store.options.shortcut) { [weak self] in
+            guard let self, !self.settings.isRecordingShortcut else { return }
+            self.deck.toggle()
+        }
         self.hotkey = hotkey
         deck.store.shortcutLabel = hotkey.label
         deck.store.showSettings = { [weak self] section in self?.presentSettings(section: section) }
@@ -43,7 +48,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             name: .reopenForLaunchError, object: nil
         )
         updateCornerTimer()
-        deck.show()
+        // A login-item launch only primes the app for the hotkey, hot corner
+        // and Dock icon. Showing a full-screen launcher here would steal focus
+        // from the login session and usually be dismissed immediately.
+        if !launchedAsLoginItem { deck.show() }
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
@@ -77,10 +85,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func restart() {
         let bundleURL = Bundle.main.bundleURL
         deck.dismiss(reactivatePrevious: false, animated: false)
+        // The replacement process registers the global hotkey while this one
+        // is still finishing termination. Release it first so the new instance
+        // keeps the user's shortcut instead of silently falling back.
+        hotkey?.suspend()
+        cornerTimer?.invalidate()
+        cornerTimer = nil
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.createsNewApplicationInstance = true
-        NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration) { @Sendable _, _ in
-            Task { @MainActor in NSApp.terminate(nil) }
+        NSWorkspace.shared.openApplication(at: bundleURL, configuration: configuration) { @Sendable [weak self] _, error in
+            Task { @MainActor in
+                guard let self else { return }
+                guard let error else {
+                    NSApp.terminate(nil)
+                    return
+                }
+                // The replacement never started: restore this instance instead
+                // of quitting and leaving the user with no running launcher.
+                if self.hotkey?.change(to: self.deck.store.options.shortcut) != true {
+                    _ = self.hotkey?.change(to: nil)
+                }
+                self.deck.store.shortcutLabel = self.hotkey?.label
+                self.updateCornerTimer()
+                self.deck.show()
+                let alert = NSAlert()
+                alert.messageText = String(localized: "Couldn’t restart Launchpad.")
+                alert.informativeText = error.localizedDescription
+                alert.addButton(withTitle: String(localized: "OK"))
+                alert.runModal()
+            }
         }
     }
 
