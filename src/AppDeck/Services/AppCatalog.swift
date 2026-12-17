@@ -82,7 +82,11 @@ enum AppCatalog {
                     id: id, name: name, url: url,
                     searchTerms: [filename, latin, compactLatin, initials, bundleID ?? ""],
                     added: dates?.addedToDirectoryDate ?? dates?.creationDate ?? .distantPast,
-                    iconURL: bundleIcon(in: bundle)
+                    iconURL: bundleIcon(in: bundle),
+                    category: AppCategory.classify(
+                        bundleID: bundleID, filename: filename,
+                        declared: bundle.infoDictionary?["LSApplicationCategoryType"] as? String
+                    )
                 )
             }
         }

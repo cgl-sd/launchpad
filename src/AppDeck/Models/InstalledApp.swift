@@ -7,6 +7,7 @@ struct InstalledApp: Identifiable, Sendable, Equatable, Codable {
     let searchTerms: [String]
     let added: Date
     let iconURL: URL?
+    var category: AppCategory?
 
     func score(for query: String) -> Int? {
         let words = query.split(whereSeparator: \.isWhitespace)
@@ -38,6 +39,7 @@ struct AppFolder: Identifiable, Codable, Equatable {
     let id: String
     var name: String
     var appIDs: [String]
+    var autoCategory: AppCategory?
 }
 
 struct Arrangement: Codable {

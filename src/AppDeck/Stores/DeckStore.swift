@@ -18,6 +18,7 @@ final class DeckStore {
 
     private(set) var apps: [InstalledApp] = []
     private(set) var arrangement: Arrangement
+    private var beforeOrganization: (layout: Arrangement, sort: DeckSort, page: Int)?
     private(set) var hiddenIDs: Set<String>
     private(set) var usage: [String: AppUsage]
     var options: DeckOptions {
@@ -91,7 +92,7 @@ final class DeckStore {
     var shortcutLabel: String?
     var dismiss: (() -> Void)?
     var dismissForLaunch: (() -> Void)?
-    var showSettings: ((SettingsSection?) -> Void)?
+    var showSettings: ((SettingsDestination?) -> Void)?
     var restart: (() -> Void)?
     var displayOptionsChanged: (() -> Void)?
     var hotCornerChanged: (() -> Void)?
@@ -99,9 +100,22 @@ final class DeckStore {
         didSet { wallpaperBrightness = nil }
     }
     @ObservationIgnored private var wallpaperBrightness: WallpaperBrightness?
+    @ObservationIgnored private var lastDarkMenu: Bool?
     var wallpaperFrame: CGRect?
 
-    func backdropBrightness(at rect: CGRect) -> (mean: Double, spread: Double) {
+    // Sample the same area for all menus, independent of the clicked tile.
+    // The dead band prevents small changes in a dynamic wallpaper from flipping the theme.
+    var menuAppearance: NSAppearance? {
+        let frame = wallpaperFrame ?? CGRect(origin: .zero, size: drag.rootSize)
+        let area = frame.insetBy(dx: frame.width / 6, dy: frame.height / 6)
+        let brightness = backdropBrightness(at: area, includeFolderShade: false).mean
+        let threshold = lastDarkMenu.map { $0 ? 0.48 : 0.40 } ?? 0.44
+        let dark = brightness < threshold
+        lastDarkMenu = dark
+        return NSAppearance(named: dark ? .darkAqua : .aqua)
+    }
+
+    func backdropBrightness(at rect: CGRect, includeFolderShade: Bool = true) -> (mean: Double, spread: Double) {
         // The HUD and frosted gradient are dark even without a wallpaper.
         let base = 0.14
         guard options.useDesktopWallpaper, !options.frostedBackground,
@@ -111,7 +125,7 @@ final class DeckStore {
         let frame = wallpaperFrame ?? CGRect(origin: .zero, size: drag.rootSize)
         guard let sample = wallpaperBrightness?.sample(rect, in: frame) else { return (base, 0) }
         let opacity = options.wallpaperOpacity
-        let gain = (1 - options.wallpaperDimming) * (isBrowsingFolder ? 0.88 : 1)
+        let gain = (1 - options.wallpaperDimming) * (includeFolderShade && isBrowsingFolder ? 0.88 : 1)
         return ((base * (1 - opacity) + sample.mean * opacity) * gain, sample.spread * opacity * gain)
     }
 
@@ -449,6 +463,7 @@ final class DeckStore {
         guard !cleaned.isEmpty, !folderNameTaken(cleaned, excluding: id),
               let index = arrangement.folders.firstIndex(where: { $0.id == id }) else { return }
         arrangement.folders[index].name = cleaned
+        arrangement.folders[index].autoCategory = nil
         persist()
     }
 
@@ -696,6 +711,7 @@ final class DeckStore {
     }
 
     private func persist() {
+        beforeOrganization = nil
         clearSelection()
         if let data = try? JSONEncoder().encode(arrangement) {
             defaults.set(data, forKey: Self.storageKey)
@@ -844,5 +860,71 @@ extension DeckStore {
             NSWorkspace.shared.openApplication(at: app.url, configuration: config) { _, _ in }
         }
         activate(.app(last))
+    }
+}
+
+extension DeckStore {
+    struct CategoryGroup: Identifiable {
+        let id: AppCategory
+        let title: String
+        let destination: String?
+        let members: [InstalledApp]
+    }
+
+    var organizationGroups: [CategoryGroup] {
+        let loose = homeItems.compactMap(\.app)
+        let buckets = Dictionary(grouping: loose, by: \.category)
+        return AppCategory.allCases.compactMap { category in
+            guard let members = buckets[category] else { return nil }
+            let destination = arrangement.folders.first { $0.autoCategory == category }
+            guard members.count > 1 || destination != nil else { return nil }
+            var title = category.title
+            var number = 2
+            while folderNameTaken(title, excluding: destination?.id ?? "") {
+                title = "\(category.title) \(number)"
+                number += 1
+            }
+            return CategoryGroup(id: category, title: destination?.name ?? title,
+                                 destination: destination?.id, members: members)
+        }
+    }
+
+    func organize(_ categories: Set<AppCategory>) {
+        let groups = organizationGroups.filter { categories.contains($0.id) }
+        guard !groups.isEmpty else { return }
+        let previous = (arrangement, options.sort, page)
+        var pages = homePages
+        for group in groups {
+            let ids = group.members.map(\.id)
+            if let destination = group.destination,
+               let index = arrangement.folders.firstIndex(where: { $0.id == destination }) {
+                arrangement.folders[index].appIDs.append(contentsOf: ids)
+            } else {
+                let folder = AppFolder(id: "folder:" + UUID().uuidString, name: group.title,
+                                       appIDs: ids, autoCategory: group.id)
+                pages.replace(ids[0], with: [folder.id])
+                arrangement.folders.append(folder)
+            }
+            for id in ids { pages.remove(id) }
+        }
+        query = ""
+        openFolderID = nil
+        swipe.reset()
+        page = 0
+        savePages(pages)
+        // A later layout edit invalidates this snapshot in persist().
+        beforeOrganization = previous
+    }
+
+    var canUndoOrganization: Bool { beforeOrganization != nil }
+
+    func undoOrganization() {
+        guard let previous = beforeOrganization else { return }
+        swipe.reset()
+        openFolderID = nil
+        arrangement = previous.layout
+        options.sort = previous.sort
+        page = previous.page
+        persist()
     }
 }

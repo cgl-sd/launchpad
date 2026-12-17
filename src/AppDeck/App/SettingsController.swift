@@ -2,6 +2,10 @@ import AppKit
 import Carbon
 import SwiftUI
 
+enum SettingsDestination {
+    case general, apps, organize
+}
+
 @MainActor
 final class SettingsController: NSObject, NSWindowDelegate {
     private let store: DeckStore
@@ -16,14 +20,15 @@ final class SettingsController: NSObject, NSWindowDelegate {
         self.setShortcut = setShortcut
     }
 
-    func show(over parent: NSWindow, section: SettingsSection?) {
-        if let section { navigation.section = section }
+    func show(over parent: NSWindow, section: SettingsDestination?) {
+        navigation.organizing = section == .organize
+        if section == .general { navigation.section = .general }
+        if section == .apps { navigation.section = .apps }
         if window == nil {
             let panel = SettingsWindow(
                 contentRect: NSRect(origin: .zero, size: SettingsView.windowSize),
                 styleMask: [.borderless], backing: .buffered, defer: true
             )
-            panel.title = String(localized: "Launchpad Settings")
             panel.isReleasedWhenClosed = false
             panel.delegate = self
             panel.isOpaque = false
@@ -44,6 +49,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
             self.window = panel
         }
         guard let window, window.attachedSheet == nil else { return }
+        window.title = navigation.organizing ? "自动整理" : String(localized: "Launchpad Settings")
         if window.parent == nil {
             window.level = parent.level
             window.setFrameOrigin(NSPoint(
@@ -57,6 +63,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
 
     func windowWillClose(_ notification: Notification) {
         stopRecording()
+        navigation.organizing = false
         guard let window, let parent = window.parent else { return }
         parent.removeChildWindow(window)
         if NSApp.isActive { parent.makeKey() }

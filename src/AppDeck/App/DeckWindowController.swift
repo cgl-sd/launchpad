@@ -117,7 +117,7 @@ final class DeckWindowController {
         }
     }
 
-    func showSettings(_ settings: SettingsController, section: SettingsSection?) {
+    func showSettings(_ settings: SettingsController, section: SettingsDestination?) {
         show()
         pointerState = .idle
         store.pressedItemID = nil
@@ -445,7 +445,7 @@ final class DeckWindowController {
             if !store.selectedIDs.contains(hit.item.id) { store.clearSelection() }
             guard #available(macOS 14.4, *) else { return event }
             let menu = NSHostingMenu(rootView: DeckItemMenu(item: hit.item, store: store))
-            menu.appearance = NSAppearance(named: .darkAqua)
+            menu.appearance = store.menuAppearance
             NSMenu.popUpContextMenu(menu, with: event, for: view)
             return nil
         }

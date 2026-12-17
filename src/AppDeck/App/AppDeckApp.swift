@@ -70,7 +70,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         presentSettings(section: nil)
     }
 
-    private func presentSettings(section: SettingsSection?) {
+    private func presentSettings(section: SettingsDestination?) {
         deck.showSettings(settings, section: section)
     }
 

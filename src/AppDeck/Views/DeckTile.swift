@@ -133,6 +133,7 @@ private struct TileMenu: ViewModifier {
         } else {
             content.contextMenu {
                 DeckItemMenu(item: item, store: store)
+                    .environment(\.colorScheme, store.menuAppearance?.name == .aqua ? .light : .dark)
             }
         }
     }

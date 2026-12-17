@@ -33,6 +33,7 @@ final class DeckMoreMenuController {
     func makeMenu(store: DeckStore) -> NSMenu {
         targets.removeAll()
         let menu = NSMenu(title: "")
+        menu.appearance = store.menuAppearance
         menu.autoenablesItems = false
 
         let settings = item(
@@ -82,6 +83,10 @@ final class DeckMoreMenuController {
         menu.addItem(browsing)
         menu.addItem(.separator())
 
+        menu.addItem(item(title: "自动整理…") { store.showSettings?(.organize) })
+        if store.canUndoOrganization {
+            menu.addItem(item(title: "撤销自动整理") { store.undoOrganization() })
+        }
         menu.addItem(item(title: "自动补位", state: store.options.autoFill ? .on : .off) {
             store.options.autoFill.toggle()
         })
@@ -94,6 +99,7 @@ final class DeckMoreMenuController {
         ) {
             NSApp.terminate(nil)
         })
+        for entry in menu.items { entry.submenu?.appearance = menu.appearance }
         return menu
     }
 
