@@ -31,6 +31,11 @@ final class DeckStore {
                 displayOptionsChanged?()
             }
             if options.browsing != oldValue.browsing || options.sort != oldValue.sort { clearSelection() }
+            if options.autoFill != oldValue.autoFill {
+                swipe.reset()
+                clearSelection()
+                page = min(page, homePages.groups.count - 1)
+            }
             if options.corner != oldValue.corner { hotCornerChanged?() }
         }
     }
@@ -193,7 +198,8 @@ final class DeckStore {
 
     func pageRanges(for items: [DeckItem], capacity: Int, home: Bool) -> [Range<Int>] {
         var starts = Set<Int>()
-        if home, options.sort == .manual, let anchors = arrangement.pageStarts, !anchors.isEmpty {
+        // Ignore saved breaks while filling gaps. Toggling alone never rewrites the layout.
+        if home, !options.autoFill, options.sort == .manual, let anchors = arrangement.pageStarts, !anchors.isEmpty {
             // A hidden or uninstalled first icon must not erase its page boundary.
             let boundaries = Set(anchors)
             let visible = Set(items.map(\.id))
@@ -376,18 +382,6 @@ final class DeckStore {
         persist()
     }
 
-    func tidyLayout() {
-        let visible = homeItems.map(\.id)
-        let visibleSet = Set(visible)
-        arrangement.order = visible + arrangement.order.filter { !visibleSet.contains($0) }
-        arrangement.pageStarts = nil
-        options.sort = .manual
-        query = ""
-        openFolderID = nil
-        page = 0
-        persist()
-    }
-
     func exportLayout(to url: URL) throws {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -434,6 +428,7 @@ final class DeckStore {
     }
 
     func enablePendingPage() {
+        guard !options.autoFill else { return }
         pendingPage = true
     }
 
@@ -509,6 +504,11 @@ final class DeckStore {
         var pages = homePages
         guard let origin = pages.page(of: source), (0...pages.groups.count).contains(targetPage),
               origin != targetPage || append else { return false }
+        if options.autoFill {
+            guard targetPage < pages.groups.count else { return false }
+            moveItems([source], toPage: targetPage, slot: append ? nil : 0)
+            return true
+        }
         let anchor = !append && targetPage < pages.groups.count ? pages.groups[targetPage].first : nil
         pages.move(source, to: targetPage, before: anchor)
         savePages(pages, following: source)
@@ -598,7 +598,7 @@ final class DeckStore {
         guard activeDrag, isPaged, canArrange, step != 0 else { return false }
         let destination = currentPage + step
         if (0..<pageCount).contains(destination) { return true }
-        return !isBrowsingFolder && !pendingPage && destination == pageCount
+        return !options.autoFill && !isBrowsingFolder && !pendingPage && destination == pageCount
             && (activeRanges.last?.count != 1 || origin != currentPage)
     }
 
@@ -642,14 +642,15 @@ final class DeckStore {
     }
 
     private func savePages(_ layout: DeckPages, following id: String? = nil) {
-        let pages = layout.groups.filter { !$0.isEmpty }
-        let visible = pages.flatMap { $0 }
+        let visible = layout.groups.flatMap { $0 }
         let active = Set(visible + arrangement.folders.flatMap(\.appIDs))
         // Retain unavailable apps for a later rescan or unhide.
         let inactive = arrangement.order.filter { !active.contains($0) && !$0.hasPrefix("folder:") }
         arrangement.order = visible + inactive
-        arrangement.pageStarts = pages.dropFirst().compactMap(\.first)
         if options.sort != .manual { options.sort = .manual }
+        // Merges and removals can move the destination to a different page.
+        let pages = options.autoFill ? homePages.groups : layout.groups.filter { !$0.isEmpty }
+        arrangement.pageStarts = pages.dropFirst().compactMap(\.first)
         if let id, let destination = pages.firstIndex(where: { $0.contains(id) }) {
             page = destination
         } else {
@@ -754,6 +755,16 @@ extension DeckStore {
             savePages(pages)
             return homeItems.firstIndex { $0.id == first } ?? 0
         }
+        if options.autoFill {
+            guard pages.groups.indices.contains(target) else { return 0 }
+            // In a continuous grid, removing an earlier icon also shifts the
+            // destination page. Insert at the requested absolute grid slot.
+            let limit = max(0, pages.groups[target].count - ids.count)
+            let offset = target * homeCapacity + min(max(0, slot ?? limit), limit)
+            pages.reorderContinuous(ids, slot: offset)
+            savePages(pages, following: first)
+            return pages.groups[page].firstIndex(of: first) ?? 0
+        }
         pages.move(ids, to: target, slot: slot)
         let result = pages.groups[target].firstIndex(of: first) ?? 0
         savePages(pages, following: first)
@@ -819,7 +830,7 @@ extension DeckStore {
     }
 
     func hideApps(_ ids: [String]) {
-        if options.sort == .manual && arrangement.pageStarts == nil { savePages(homePages) }
+        if !options.autoFill && options.sort == .manual && arrangement.pageStarts == nil { savePages(homePages) }
         hiddenIDs.formUnion(ids)
         defaults.set(Array(hiddenIDs).sorted(), forKey: "AppDeck.hidden.v1")
         clearSelection()

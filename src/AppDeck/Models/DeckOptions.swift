@@ -123,6 +123,7 @@ struct DeckOptions: Codable {
     var iconScale: Double?
     var preferredColumns: Int?
     var preferredRows: Int?
+    private var fillsPageGaps: Bool?
     var frostedBackground = false
     var usesWallpaper: Bool?
     var wallpaperDim: Double?
@@ -134,6 +135,12 @@ struct DeckOptions: Codable {
     var rememberPage = true
     var extraSources: [URL] = []
     var shortcut: DeckShortcut?
+
+    // Older installations keep their manual page breaks until they opt in.
+    var autoFill: Bool {
+        get { fillsPageGaps ?? false }
+        set { fillsPageGaps = newValue }
+    }
 
     var iconScaleValue: Double {
         get { iconScale ?? 1 }

@@ -320,19 +320,12 @@ struct SettingsView: View {
                     .controlSize(.small)
                 }
                 SettingsDivider()
-                HStack(alignment: .center, spacing: 12) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text("自动调整")
-                        Text("将应用向前整理，保持文件夹与当前顺序。")
-                            .font(.system(size: 10.5))
-                            .foregroundStyle(secondaryInk)
-                    }
+                SettingsRow {
+                    Text("自动补位")
                     Spacer()
-                    Button("立即调整") { store.tidyLayout() }
-                        .buttonStyle(SettingsPillButtonStyle(prominent: false, accent: accent))
+                    Toggle("自动补位", isOn: $store.options.autoFill)
+                        .labelsHidden().toggleStyle(.switch).tint(accent)
                 }
-                .padding(.horizontal, 12)
-                .frame(minHeight: 52)
             }
 
             VStack(spacing: 0) {

@@ -104,7 +104,7 @@ struct DeckItemMenu: View {
                         }
                     }
                 }
-                if canMovePages {
+                if canMovePages && !store.options.autoFill {
                     Divider()
                     Button(String(localized: "New Page")) { store.moveItems(ids, toPage: pages.count, slot: nil) }
                 }

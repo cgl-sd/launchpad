@@ -121,7 +121,7 @@
 "Interface" = "界面";
 "More" = "更多";
 "Settings" = "设置";
-"Tidy layout" = "自动调整";
+"Auto-fill gaps" = "自动补位";
 "About Launchpad" = "关于 Launchpad";
 "Restart" = "重启";
 "Open automatically at login" = "开机自动启动";
@@ -130,8 +130,6 @@
 "Dismiss when clicking blank space" = "点击空白处收起";
 "Remember the last page" = "记住上次所在页面";
 "Hide app names" = "隐藏应用名称";
-"Move apps forward while keeping folders and the current order." = "将应用向前整理，保持文件夹与当前顺序。";
-"Tidy now" = "重新整理";
 "Default location" = "默认路径";
 "No hidden apps" = "暂无隐藏应用";
 "Right-click an app to hide it" = "右键点击应用即可选择隐藏";
