@@ -42,6 +42,8 @@ enum SettingsSection: String, CaseIterable, Identifiable {
 }
 
 struct SettingsView: View {
+    static let windowSize = CGSize(width: 400, height: 532)
+
     @Bindable var store: DeckStore
     @Bindable var navigation: SettingsNavigation
     let recording: ShortcutRecording
@@ -72,16 +74,15 @@ struct SettingsView: View {
                     case .about: aboutPage
                     }
                 }
-                .padding(.horizontal, 36)
-                .padding(.top, 24)
-                .padding(.bottom, 28)
+                .padding(.horizontal, 22)
+                .padding(.vertical, navigation.section == .advanced ? 10 : 18)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .frame(height: 504)
+            .id(navigation.section)
             Rectangle().fill(Color.black.opacity(0.10)).frame(height: 1)
             footer
         }
-        .frame(width: 441, height: 644)
+        .frame(width: Self.windowSize.width, height: Self.windowSize.height)
         .background(Color(red: 0.992, green: 0.992, blue: 0.994))
         .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
         .overlay {
@@ -125,16 +126,15 @@ struct SettingsView: View {
         HStack(spacing: 0) {
             ForEach(SettingsSection.allCases) { item in
                 Button { navigation.section = item } label: {
-                    VStack(spacing: 6) {
+                    VStack(spacing: 3) {
                         Image(systemName: item.icon)
-                            .font(.system(size: 21, weight: .regular))
-                            .frame(height: 24)
+                            .font(.system(size: 19, weight: .regular))
+                            .frame(height: 22)
                         Text(item.title)
                             .font(.system(size: 12, weight: .medium))
                     }
                     .foregroundStyle(navigation.section == item ? accent : secondaryInk)
-                    .frame(width: 72)
-                    .frame(height: 56)
+                    .frame(width: 64, height: 50)
                     .background {
                         if navigation.section == item {
                             RoundedRectangle(cornerRadius: 12, style: .continuous)
@@ -148,9 +148,8 @@ struct SettingsView: View {
                 .accessibilityAddTraits(navigation.section == item ? .isSelected : [])
             }
         }
-        .padding(.horizontal, 34)
-        .padding(.top, 19)
-        .frame(height: 95, alignment: .top)
+        .padding(.horizontal, 28)
+        .frame(height: 68)
     }
 
     private var footer: some View {
@@ -159,13 +158,11 @@ struct SettingsView: View {
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(secondaryInk)
             Spacer()
-            Button("重置布局") { confirmingReset = true }
-                .buttonStyle(SettingsPillButtonStyle(prominent: false, accent: accent))
             Button("完成", action: close)
                 .buttonStyle(SettingsPillButtonStyle(prominent: true, accent: accent))
         }
         .padding(.horizontal, 16)
-        .frame(height: 43)
+        .frame(height: 42)
     }
 
     private var versionLabel: String {
@@ -174,10 +171,10 @@ struct SettingsView: View {
     }
 
     private var generalPage: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 18) {
             SettingsBlock(title: "启动") {
                 SettingsRow {
-                    Text("登录时自动打开")
+                    Text("开机自动启动")
                     Spacer()
                     Toggle("", isOn: Binding(
                         get: { loginEnabled },
@@ -251,9 +248,9 @@ struct SettingsView: View {
     }
 
     private var appearancePage: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 18) {
             SettingsBlock(title: "显示模式") {
-                HStack(spacing: 26) {
+                HStack(spacing: 16) {
                     Text("显示模式")
                     Spacer(minLength: 6)
                     DisplayModeChoice(mode: .withDock, selected: store.options.dockDisplayMode, accent: accent) {
@@ -264,7 +261,7 @@ struct SettingsView: View {
                     }
                 }
                 .padding(.horizontal, 12)
-                .frame(height: 94)
+                .frame(height: 86)
             }
 
             SettingsBlock(title: "布局") {
@@ -317,17 +314,17 @@ struct SettingsView: View {
                 SettingsDivider()
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 3) {
-                        Text("整理空位")
+                        Text("自动调整")
                         Text("将应用向前整理，保持文件夹与当前顺序。")
                             .font(.system(size: 10.5))
                             .foregroundStyle(secondaryInk)
                     }
                     Spacer()
-                    Button("重新整理") { store.tidyLayout() }
+                    Button("立即调整") { store.tidyLayout() }
                         .buttonStyle(SettingsPillButtonStyle(prominent: false, accent: accent))
                 }
                 .padding(.horizontal, 12)
-                .frame(minHeight: 60)
+                .frame(minHeight: 52)
             }
 
             VStack(spacing: 0) {
@@ -378,7 +375,7 @@ struct SettingsView: View {
     }
 
     private var appsPage: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 18) {
             SettingsBlock(title: "应用来源") {
                 ForEach(store.options.extraSources, id: \.self) { source in
                     HStack(spacing: 10) {
@@ -392,7 +389,7 @@ struct SettingsView: View {
                         Spacer()
                     }
                     .padding(.horizontal, 12)
-                    .frame(height: 54)
+                    .frame(minHeight: 48)
                     SettingsDivider()
                 }
                 HStack(spacing: 10) {
@@ -406,7 +403,7 @@ struct SettingsView: View {
                     Spacer()
                 }
                 .padding(.horizontal, 12)
-                .frame(height: 54)
+                .frame(minHeight: 48)
                 SettingsDivider()
                 HStack(spacing: 12) {
                     Button(action: selectSource) {
@@ -426,7 +423,7 @@ struct SettingsView: View {
                     Spacer()
                 }
                 .padding(.horizontal, 8)
-                .frame(height: 37)
+                .frame(height: 32)
                 .background(Color.black.opacity(0.025))
             }
 
@@ -445,7 +442,7 @@ struct SettingsView: View {
                     Text("右键点击应用即可选择隐藏").font(.system(size: 12)).foregroundStyle(secondaryInk)
                 }
                 .frame(maxWidth: .infinity)
-                .frame(height: 156)
+                .frame(height: 124)
                 .background(card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             } else {
                 VStack(spacing: 0) {
@@ -466,7 +463,7 @@ struct SettingsView: View {
     }
 
     private var advancedPage: some View {
-        VStack(alignment: .leading, spacing: 24) {
+        VStack(alignment: .leading, spacing: 10) {
             SettingsBlock(title: "窗口显示") {
                 SettingsRow {
                     Text("显示屏幕")
@@ -546,7 +543,7 @@ struct SettingsView: View {
                 Image(nsImage: NSApp.applicationIconImage)
                     .resizable()
                     .scaledToFit()
-                    .frame(width: 92, height: 92)
+                    .frame(width: 76, height: 76)
                 Text("本地")
                     .font(.system(size: 10, weight: .semibold))
                     .padding(.horizontal, 7)
@@ -555,11 +552,11 @@ struct SettingsView: View {
                     .overlay { Capsule().strokeBorder(Color.black.opacity(0.35)) }
                     .offset(x: 10, y: -1)
             }
-            .padding(.top, 12)
+            .padding(.top, 6)
 
             Text("Launchpad")
                 .font(.system(size: 27, weight: .bold))
-                .padding(.top, 18)
+                .padding(.top, 8)
 
             Text(versionLabel.replacingOccurrences(of: "Launchpad ", with: ""))
                 .font(.system(size: 12, weight: .medium))
@@ -567,7 +564,7 @@ struct SettingsView: View {
                 .padding(.horizontal, 13)
                 .padding(.vertical, 4)
                 .background(card, in: Capsule())
-                .padding(.top, 13)
+                .padding(.top, 6)
 
             VStack(spacing: 0) {
                 aboutRow("应用标识", value: "com.cgl.appdeck")
@@ -579,19 +576,19 @@ struct SettingsView: View {
                 aboutRow("界面框架", value: "SwiftUI · AppKit")
             }
             .background(card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .padding(.top, 26)
+            .padding(.top, 16)
 
             Text("原生 macOS 启动台，应用排列与文件夹数据保存在本机。")
                 .font(.system(size: 11))
                 .foregroundStyle(secondaryInk)
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 24)
-                .padding(.top, 24)
+                .padding(.top, 16)
 
             Text("© 2026 Launchpad")
                 .font(.system(size: 11))
                 .foregroundStyle(Color.gray.opacity(0.65))
-                .padding(.top, 12)
+                .padding(.top, 6)
         }
         .frame(maxWidth: .infinity)
     }
@@ -604,7 +601,7 @@ struct SettingsView: View {
         }
         .font(.system(size: 12.5))
         .padding(.horizontal, 12)
-        .frame(height: 43)
+        .frame(height: 36)
     }
 
     private func backgroundChoice(_ title: LocalizedStringKey, selected: Bool, action: @escaping () -> Void) -> some View {
@@ -685,7 +682,7 @@ private struct SettingsBlock<Content: View>: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 7) {
             Text(title)
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Color(red: 0.12, green: 0.12, blue: 0.14))
@@ -711,7 +708,7 @@ private struct SettingsRow<Content: View>: View {
         }
         .font(.system(size: 13.5, weight: .medium))
         .padding(.horizontal, 12)
-        .frame(minHeight: 52)
+        .frame(minHeight: 42)
     }
 }
 
@@ -734,7 +731,7 @@ private struct SettingsPillButtonStyle: ButtonStyle {
             .font(.system(size: 12.5, weight: .medium))
             .foregroundStyle(prominent ? Color.white : Color(red: 0.18, green: 0.18, blue: 0.20))
             .padding(.horizontal, 12)
-            .frame(height: 30)
+            .frame(height: 28)
             .background(
                 prominent
                     ? accent.opacity(enabled ? 1 : 0.45)

@@ -20,7 +20,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
         if let section { navigation.section = section }
         if window == nil {
             let panel = SettingsWindow(
-                contentRect: NSRect(x: 0, y: 0, width: 441, height: 644),
+                contentRect: NSRect(origin: .zero, size: SettingsView.windowSize),
                 styleMask: [.borderless], backing: .buffered, defer: true
             )
             panel.title = String(localized: "Launchpad Settings")

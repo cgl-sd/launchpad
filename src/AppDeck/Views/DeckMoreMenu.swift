@@ -82,7 +82,7 @@ final class DeckMoreMenuController {
         menu.addItem(browsing)
         menu.addItem(.separator())
 
-        menu.addItem(item(title: "整理空位") { store.tidyLayout() })
+        menu.addItem(item(title: "自动调整") { store.tidyLayout() })
         menu.addItem(item(title: "隐藏的应用") { store.showSettings?(.apps) })
         menu.addItem(.separator())
 

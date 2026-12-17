@@ -69,7 +69,7 @@
 "Reset layout" = "重置排列";
 "Cancel" = "取消";
 "Activation" = "唤出";
-"Open at login" = "登录时打开";
+"Open at login" = "开机自动启动";
 "Global shortcut" = "全局快捷键";
 "Press a shortcut…" = "请按下快捷键…";
 "Record shortcut" = "录制快捷键";
@@ -121,10 +121,10 @@
 "Interface" = "界面";
 "More" = "更多";
 "Settings" = "设置";
-"Tidy layout" = "整理空位";
+"Tidy layout" = "自动调整";
 "About Launchpad" = "关于 Launchpad";
 "Restart" = "重启";
-"Open automatically at login" = "登录时自动打开";
+"Open automatically at login" = "开机自动启动";
 "System keyboard shortcut" = "系统键盘快捷键";
 "Open System Settings" = "打开系统设置";
 "Dismiss when clicking blank space" = "点击空白处收起";
