@@ -10,20 +10,6 @@ enum AppActions {
         return alert
     }
 
-    static func rename(_ app: InstalledApp, store: DeckStore) {
-        let alert = dialog(app, title: String(localized: "Rename in Launchpad"))
-        alert.informativeText = String(localized: "Leave blank to restore the original name.")
-        let field = NSTextField(frame: CGRect(x: 0, y: 0, width: 270, height: 24))
-        field.stringValue = store.displayName(for: .app(app))
-        alert.accessoryView = field
-        alert.window.initialFirstResponder = field
-        alert.addButton(withTitle: String(localized: "Rename"))
-        alert.addButton(withTitle: String(localized: "Cancel"))
-        if alert.runModal() == .alertFirstButtonReturn {
-            store.renameApp(app, to: field.stringValue)
-        }
-    }
-
     static func showInfo(_ app: InstalledApp) {
         let bundle = Bundle(url: app.url)
         let version = bundle?.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String

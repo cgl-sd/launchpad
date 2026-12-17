@@ -1,13 +1,5 @@
 import SwiftUI
 
-struct DeckFolderFramesKey: PreferenceKey {
-    static var defaultValue: [String: CGRect] { [:] }
-
-    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, newer in newer })
-    }
-}
-
 struct DeckArtwork: View {
     let item: DeckItem
     let size: CGFloat
@@ -50,7 +42,6 @@ struct FolderThumbnail: View {
     let apps: [InstalledApp]
     let size: CGFloat
     let accent: Color
-    var folderID: String?
     var hiddenAppID: String?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -105,16 +96,6 @@ struct FolderThumbnail: View {
                                 }
                             }
                         }
-                    }
-                }
-            }
-            .background {
-                if let folderID {
-                    GeometryReader { geometry in
-                        Color.clear.preference(
-                            key: DeckFolderFramesKey.self,
-                            value: [folderID: geometry.frame(in: .named("deckRoot"))]
-                        )
                     }
                 }
             }

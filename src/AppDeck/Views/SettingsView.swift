@@ -478,20 +478,6 @@ struct SettingsView: View {
                     }
                     .labelsHidden().pickerStyle(.menu).frame(width: 140)
                 }
-                SettingsDivider()
-                SettingsRow {
-                    Text("点击空白处收起")
-                    Spacer()
-                    Toggle("", isOn: $store.options.clickOutsideToClose)
-                        .labelsHidden().toggleStyle(.switch).tint(accent)
-                }
-                SettingsDivider()
-                SettingsRow {
-                    Text("记住上次所在页面")
-                    Spacer()
-                    Toggle("", isOn: $store.options.rememberPage)
-                        .labelsHidden().toggleStyle(.switch).tint(accent)
-                }
             }
 
             SettingsBlock(title: "应用与数据") {

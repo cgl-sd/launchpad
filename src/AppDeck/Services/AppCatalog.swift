@@ -32,25 +32,50 @@ enum AppCatalog {
         try? JSONEncoder().encode(snapshot).write(to: url, options: .atomic)
     }
 
+    struct ScanOutcome: Sendable {
+        let apps: [InstalledApp]
+        let isComplete: Bool
+    }
+
     static func scan(extraFolders: [URL] = []) -> [InstalledApp] {
+        scanOutcome(extraFolders: extraFolders).apps
+    }
+
+    static func scanOutcome(extraFolders: [URL] = []) -> ScanOutcome {
         let homeApplications = FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Applications", isDirectory: true)
-        let roots = [
-            homeApplications.path,
-            "/Applications",
-            "/System/Applications",
-            "/System/Library/CoreServices/Applications",
-            "/System/Cryptexes/App/System/Applications"
-        ]
+        let standardRoots = [
+            homeApplications.path, "/Applications", "/System/Applications",
+            "/System/Library/CoreServices/Applications", "/System/Cryptexes/App/System/Applications"
+        ].map { URL(fileURLWithPath: $0, isDirectory: true) }
         var apps: [String: InstalledApp] = [:]
         let ownID = Bundle.main.bundleIdentifier
+        var isComplete = true
 
-        for rootURL in roots.map({ URL(fileURLWithPath: $0, isDirectory: true) }) + extraFolders {
+        for (index, rootURL) in (standardRoots + extraFolders).enumerated() {
+            let isExtraSource = index >= standardRoots.count
+            var isDirectory: ObjCBool = false
+            if !FileManager.default.fileExists(atPath: rootURL.path, isDirectory: &isDirectory) {
+                if isExtraSource { isComplete = false }
+                continue
+            }
+            guard isDirectory.boolValue else {
+                if isExtraSource { isComplete = false }
+                continue
+            }
+            var enumerationFailed = false
             guard let entries = FileManager.default.enumerator(
                 at: rootURL,
                 includingPropertiesForKeys: [.isDirectoryKey, .isPackageKey, .addedToDirectoryDateKey, .creationDateKey],
-                options: [.skipsHiddenFiles, .skipsPackageDescendants]
-            ) else { continue }
+                options: [.skipsHiddenFiles, .skipsPackageDescendants],
+                errorHandler: { _, _ in
+                    enumerationFailed = true
+                    return true
+                }
+            ) else {
+                isComplete = false
+                continue
+            }
 
             for case let url as URL in entries {
                 guard url.pathExtension.lowercased() == "app" else { continue }
@@ -89,11 +114,13 @@ enum AppCatalog {
                     )
                 )
             }
+            if enumerationFailed { isComplete = false }
         }
-        return apps.values.sorted {
+        let sorted = apps.values.sorted {
             let comparison = $0.name.localizedStandardCompare($1.name)
             return comparison == .orderedSame ? $0.id < $1.id : comparison == .orderedAscending
         }
+        return ScanOutcome(apps: sorted, isComplete: isComplete)
     }
 
     private static func bundleIcon(in bundle: Bundle) -> URL? {

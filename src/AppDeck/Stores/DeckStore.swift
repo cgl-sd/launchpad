@@ -63,7 +63,6 @@ final class DeckStore {
         }
     }
     var folderPage = 0
-    var morphingFolderID: String?
     var isRenamingFolder = false
     let swipe = DeckSwipeState()
     let drag = DeckDragSession()
@@ -251,20 +250,29 @@ final class DeckStore {
         refreshTask?.cancel()
         let sources = options.extraSources
         refreshTask = Task { [weak self] in
-            let result = await Task.detached(priority: .userInitiated) { AppCatalog.scan(extraFolders: sources) }.value
+            let outcome = await Task.detached(priority: .userInitiated) {
+                AppCatalog.scanOutcome(extraFolders: sources)
+            }.value
             guard !Task.isCancelled else { return }
-            let previousIDs = Set(self?.apps.map(\.id) ?? [])
-            if self?.apps != result {
-                self?.apps = result
-                Task.detached(priority: .utility) { AppCatalog.save(result, sources: sources) }
-                if let self {
-                    let unplaced = self.unplacedVisibleAppIDs(in: result)
-                    // With no previous catalog, only genuinely unplaced apps are new;
-                    // this preserves the alphabetical first-run order.
-                    let candidates = previousIDs.isEmpty ? unplaced : unplaced.filter { !previousIDs.contains($0) }
-                    self.placeNewApps(candidates)
+            if outcome.isComplete {
+                let result = outcome.apps
+                let previousIDs = Set(self?.apps.map(\.id) ?? [])
+                if self?.apps != result {
+                    self?.apps = result
+                    Task.detached(priority: .utility) { AppCatalog.save(result, sources: sources) }
+                    if let self {
+                        let unplaced = self.unplacedVisibleAppIDs(in: result)
+                        // With no previous catalog, only genuinely unplaced apps are new;
+                        // this preserves the alphabetical first-run order.
+                        let candidates = previousIDs.isEmpty ? unplaced : unplaced.filter { !previousIDs.contains($0) }
+                        self.placeNewApps(candidates)
+                    }
+                    self?.normalizeFoldersIfNeeded()
                 }
-                self?.normalizeFoldersIfNeeded()
+            } else if self?.apps.isEmpty == true {
+                // An incomplete first scan can show what it found, but must not
+                // persist a partial catalogue or prune folders from the layout.
+                self?.apps = outcome.apps
             }
             self?.isLoading = false
             self?.refreshTask = nil
@@ -274,7 +282,6 @@ final class DeckStore {
     func prepareToShow() {
         query = ""
         openFolderID = nil
-        morphingFolderID = nil
         isRenamingFolder = false
         folderTitleFrame = .zero
         paginationFrame = .zero
@@ -666,7 +673,7 @@ final class DeckStore {
         return DeckPages(items: visible, ranges: ranges, capacity: homeCapacity)
     }
 
-    private func savePages(_ layout: DeckPages, following id: String? = nil) {
+    private func savePages(_ layout: DeckPages, following id: String? = nil, preserveSort: Bool = false) {
         var layout = layout
         let incomplete = arrangement.folders.filter { folder in
             folder.appIDs.lazy.filter(visibleAppIDs.contains).count < 2
@@ -682,7 +689,7 @@ final class DeckStore {
         // Retain unavailable apps for a later rescan or unhide.
         let inactive = arrangement.order.filter { !active.contains($0) && !$0.hasPrefix("folder:") }
         arrangement.order = visible + inactive
-        if options.sort != .manual { options.sort = .manual }
+        if !preserveSort, options.sort != .manual { options.sort = .manual }
         // Merges and removals can move the destination to a different page.
         let pages = options.autoFill ? homePages.groups : layout.groups.filter { !$0.isEmpty }
         arrangement.pageStarts = pages.dropFirst().compactMap(\.first)
@@ -737,7 +744,7 @@ final class DeckStore {
         guard arrangement.folders.contains(where: { folder in
             folder.appIDs.lazy.filter(visibleAppIDs.contains).count < 2
         }) else { return }
-        savePages(homePages)
+        savePages(homePages, preserveSort: true)
     }
 
     private func unplacedVisibleAppIDs(in list: [InstalledApp]) -> [String] {
@@ -818,14 +825,6 @@ extension DeckStore {
     func displayName(for item: DeckItem) -> String {
         if case .app = item, let alias = arrangement.appNames?[item.id] { return alias }
         return item.name
-    }
-
-    func renameApp(_ app: InstalledApp, to name: String) {
-        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        var names = arrangement.appNames ?? [:]
-        names[app.id] = name.isEmpty || name == app.name ? nil : name
-        arrangement.appNames = names.isEmpty ? nil : names
-        persist()
     }
 
     @discardableResult

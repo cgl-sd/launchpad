@@ -332,7 +332,7 @@ final class DeckWindowController {
         window.orderOut(nil)
         // Reuse the neutral home grid on the next invocation. A transient
         // editor, search, or folder needs a fresh view and focus state.
-        if store.openFolderID != nil || store.morphingFolderID != nil || !store.query.isEmpty {
+        if store.openFolderID != nil || !store.query.isEmpty {
             window.contentView = nil
             hasLauncherView = false
         }

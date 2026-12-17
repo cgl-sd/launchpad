@@ -3,9 +3,7 @@ import SwiftUI
 struct DeckView: View {
     @Bindable var store: DeckStore
     @State private var searchActive = false
-    @State private var folderFrames: [String: CGRect] = [:]
     @State private var displayedFolder: AppFolder?
-    @State private var folderSourceRect: CGRect = .zero
     @State private var folderProgress: CGFloat = 0
     @State private var folderCloseTask: Task<Void, Never>?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -44,12 +42,6 @@ struct DeckView: View {
             .coordinateSpace(name: "deckRoot")
             .onAppear { store.drag.rootSize = size }
             .onChange(of: size) { _, newSize in store.drag.rootSize = newSize }
-            .onPreferenceChange(DeckFolderFramesKey.self) { frames in
-                folderFrames = frames
-                if let active = displayedFolder, let updated = frames[active.id], updated.width > 1 {
-                    folderSourceRect = updated
-                }
-            }
         }
         .background { DeckBackdrop(store: store, wallpaperFrame: store.wallpaperFrame) }
         .foregroundStyle(ink)
@@ -103,20 +95,11 @@ struct DeckView: View {
                     }
                     .accessibilityHidden(true)
 
-                let fallback = CGRect(
-                    x: size.width / 2 - 40,
-                    y: size.height / 2 - 40,
-                    width: 80,
-                    height: 80
-                )
-                DeckFolderMorphLayer(
+                DeckFolderPanel(
                     folder: folder,
-                    sourceRect: folderSourceRect.width > 1 ? folderSourceRect : fallback,
                     available: size,
                     store: store,
-                    accent: accent,
-                    progress: 1,
-                    isInteractive: true
+                    accent: accent
                 )
                 .opacity(max(0, clampedProgress))
                 .scaleEffect(reduceMotion ? 1 : 0.94 + 0.06 * clampedProgress)
@@ -130,12 +113,8 @@ struct DeckView: View {
         folderCloseTask = nil
 
         if let id, let folder = store.arrangement.folders.first(where: { $0.id == id }) {
-            let captured = folderFrames[id]
             let isAlreadyShown = displayedFolder?.id == id
             displayedFolder = folder
-            if let captured, captured.width > 1 {
-                folderSourceRect = captured
-            }
             if !isAlreadyShown {
                 withTransaction(Transaction(animation: nil)) {
                     folderProgress = 0
@@ -154,10 +133,7 @@ struct DeckView: View {
                     if store.launchingItemID == id { store.launchingItemID = nil }
                 }
             }
-        } else if let closing = displayedFolder {
-            if let updated = folderFrames[closing.id], updated.width > 1 {
-                folderSourceRect = updated
-            }
+        } else if displayedFolder != nil {
             if reduceMotion {
                 folderProgress = 0
                 displayedFolder = nil

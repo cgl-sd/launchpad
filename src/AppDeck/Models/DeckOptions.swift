@@ -136,6 +136,44 @@ struct DeckOptions: Codable {
     var extraSources: [URL] = []
     var shortcut: DeckShortcut?
 
+    init() {}
+
+    private enum CodingKeys: String, CodingKey {
+        case display, browsing, density, sort, reverseSort, displayScreen, corner, showNames
+        case iconScale, preferredColumns, preferredRows, fillsPageGaps, frostedBackground
+        case usesWallpaper, wallpaperDim, wallpaperOpacityAmount, hidesDock, backgroundOpacity
+        case showHiddenInSearch, clickOutsideToClose, rememberPage, extraSources, shortcut
+    }
+
+    // Options are saved independently from the layout. decodeIfPresent keeps a
+    // missing or newly added key from invalidating the user's entire settings file.
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        display = try container.decodeIfPresent(DisplayMode.self, forKey: .display) ?? .withDock
+        browsing = try container.decodeIfPresent(BrowsingMode.self, forKey: .browsing) ?? .pages
+        density = try container.decodeIfPresent(DeckDensity.self, forKey: .density) ?? .comfortable
+        sort = try container.decodeIfPresent(DeckSort.self, forKey: .sort) ?? .manual
+        reverseSort = try container.decodeIfPresent(Bool.self, forKey: .reverseSort) ?? false
+        displayScreen = try container.decodeIfPresent(DeckScreen.self, forKey: .displayScreen) ?? .pointer
+        corner = try container.decodeIfPresent(HotCorner.self, forKey: .corner) ?? .off
+        showNames = try container.decodeIfPresent(Bool.self, forKey: .showNames) ?? true
+        iconScale = try container.decodeIfPresent(Double.self, forKey: .iconScale)
+        preferredColumns = try container.decodeIfPresent(Int.self, forKey: .preferredColumns)
+        preferredRows = try container.decodeIfPresent(Int.self, forKey: .preferredRows)
+        fillsPageGaps = try container.decodeIfPresent(Bool.self, forKey: .fillsPageGaps)
+        frostedBackground = try container.decodeIfPresent(Bool.self, forKey: .frostedBackground) ?? false
+        usesWallpaper = try container.decodeIfPresent(Bool.self, forKey: .usesWallpaper)
+        wallpaperDim = try container.decodeIfPresent(Double.self, forKey: .wallpaperDim)
+        wallpaperOpacityAmount = try container.decodeIfPresent(Double.self, forKey: .wallpaperOpacityAmount)
+        hidesDock = try container.decodeIfPresent(Bool.self, forKey: .hidesDock)
+        backgroundOpacity = try container.decodeIfPresent(Double.self, forKey: .backgroundOpacity) ?? 0.82
+        showHiddenInSearch = try container.decodeIfPresent(Bool.self, forKey: .showHiddenInSearch) ?? false
+        clickOutsideToClose = try container.decodeIfPresent(Bool.self, forKey: .clickOutsideToClose) ?? true
+        rememberPage = try container.decodeIfPresent(Bool.self, forKey: .rememberPage) ?? true
+        extraSources = try container.decodeIfPresent([URL].self, forKey: .extraSources) ?? []
+        shortcut = try container.decodeIfPresent(DeckShortcut.self, forKey: .shortcut)
+    }
+
     // Older installations keep their manual page breaks until they opt in.
     var autoFill: Bool {
         get { fillsPageGaps ?? false }
