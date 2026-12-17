@@ -16,7 +16,6 @@ enum AppDeckApp {
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private let deck = DeckWindowController()
-    private var statusItem: NSStatusItem?
     private var hotkey: GlobalHotkey?
     private lazy var settings = SettingsController(store: deck.store) { [weak self] shortcut in
         self?.setShortcut(shortcut) ?? false
@@ -32,7 +31,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.applicationIconImage = icon
         }
         installAppMenu()
-        installStatusItem()
         let hotkey = GlobalHotkey(shortcut: deck.store.options.shortcut) { [weak self] in self?.deck.toggle() }
         self.hotkey = hotkey
         deck.store.shortcutLabel = hotkey.label
@@ -130,26 +128,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         } else {
             arrivedAtCorner = Date()
         }
-    }
-
-    private func installStatusItem() {
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        let image = NSImage(
-            systemSymbolName: "square.grid.3x3",
-            accessibilityDescription: "Launchpad"
-        )
-        image?.isTemplate = true
-        item.button?.image = image
-        item.button?.toolTip = "Launchpad"
-        let menu = NSMenu()
-        let show = menu.addItem(withTitle: String(localized: "Show Launchpad"), action: #selector(showLauncher), keyEquivalent: "")
-        show.target = self
-        let preferences = menu.addItem(withTitle: String(localized: "Settings…"), action: #selector(showSettings), keyEquivalent: "")
-        preferences.target = self
-        menu.addItem(.separator())
-        menu.addItem(withTitle: String(localized: "Quit Launchpad"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
-        item.menu = menu
-        statusItem = item
     }
 
     private func installAppMenu() {

@@ -10,7 +10,7 @@ Launchpad 是一个用 SwiftUI 和 AppKit 构建的原生 macOS 启动台。它�
 ./script/build_and_run.sh
 ```
 
-也可以在 Codex 点击 **Run**。构建后的应用位于 [dist/Launchpad.app](dist/Launchpad.app)。把它拖入「应用程序」文件夹，再拖到 Dock，即可像普通 Mac 应用一样打开。应用打开过后，可用 **⌃⌥ 空格**或菜单栏的网格图标唤出。如果快捷键被占用，可在 Launchpad 设置中查看实际可用的按键组合。
+也可以在 Codex 点击 **Run**。构建后的应用位于 [dist/Launchpad.app](dist/Launchpad.app)。把它拖入「应用程序」文件夹，再拖到 Dock，即可像普通 Mac 应用一样打开。应用运行后，点击 Dock 图标或按 **⌃⌥ 空格**即可唤出启动台。如果快捷键被占用，可在 Launchpad 设置中查看实际可用的按键组合。
 
 启动时优先读取本机应用列表缓存，随后在后台核对安装目录。首次打开或缓存失效时需要等待扫描。再次唤出时可以复用首页网格。
 
