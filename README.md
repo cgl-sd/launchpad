@@ -63,4 +63,4 @@ Launchpad 不包含 LaunchOS 的会员、激活或外部更新入口；相关区
 - `src/AppDeck/` 放置 Swift 应用源码，`src/DeckGlass/` 放置 AppKit 玻璃桥接，`Resources/` 放置应用元数据和中文本地化。
 - `script/build_and_run.sh --build-only` 只构建应用包，`--verify` 构建、启动并检查进程。
 - `tmp/` 保存临时回归程序与截图，`docs/` 保存视觉参考，两者均不进入版本控制。
-- 发布包必须小于 10 MB，真实进程物理内存目标低于 100 MB。详细测量数据与验收记录见 [CHANGELOG.md](CHANGELOG.md)。
+- 发布包必须小于 10 MB，真实进程物理内存目标低于 100 MB。
