@@ -2,9 +2,9 @@
 
 一个贴近原生 macOS 启动台的桌面应用：熟悉的图标网格、搜索、文件夹和分页体验，打开即可上手。
 
-![Launchpad 主界面](image/home.png)
+![Launchpad 主界面](image/home-liquid-glass.png)
 
-![展开后的文件夹](image/folder.png)
+![展开后的文件夹](image/folder-liquid-glass.png)
 
 ## 下载安装
 
