@@ -83,10 +83,9 @@ final class DeckMoreMenuController {
         menu.addItem(.separator())
 
         menu.addItem(item(title: "整理空位") { store.tidyLayout() })
-        menu.addItem(.separator())
         menu.addItem(item(title: "隐藏的应用") { store.showSettings?(.apps) })
-        menu.addItem(item(title: "关于 Launchpad") { store.showSettings?(.about) })
         menu.addItem(.separator())
+
         menu.addItem(item(title: "重启") { store.restart?() })
         menu.addItem(item(
             title: "退出 Launchpad", key: "q", modifiers: [.command]
