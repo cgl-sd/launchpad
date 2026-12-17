@@ -73,8 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func presentSettings(section: SettingsSection?) {
-        deck.dismiss(reactivatePrevious: false, animated: false)
-        settings.show(section: section)
+        deck.showSettings(settings, section: section)
     }
 
     private func restart() {

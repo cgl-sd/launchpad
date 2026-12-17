@@ -16,7 +16,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
         self.setShortcut = setShortcut
     }
 
-    func show(section: SettingsSection? = nil) {
+    func show(over parent: NSWindow, section: SettingsSection?) {
         if let section { navigation.section = section }
         if window == nil {
             let panel = SettingsWindow(
@@ -30,7 +30,7 @@ final class SettingsController: NSObject, NSWindowDelegate {
             panel.backgroundColor = .clear
             panel.hasShadow = true
             panel.isMovableByWindowBackground = true
-            panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+            panel.collectionBehavior = parent.collectionBehavior
             let hosting = NSHostingView(rootView: SettingsView(
                 store: store,
                 navigation: navigation,
@@ -41,14 +41,27 @@ final class SettingsController: NSObject, NSWindowDelegate {
             ))
             hosting.sizingOptions = []
             panel.contentView = hosting
-            panel.center()
             self.window = panel
         }
-        NSApp.activate()
-        window?.makeKeyAndOrderFront(nil)
+        guard let window, window.attachedSheet == nil else { return }
+        if window.parent == nil {
+            window.level = parent.level
+            window.setFrameOrigin(NSPoint(
+                x: (parent.frame.midX - window.frame.width / 2).rounded(),
+                y: (parent.frame.midY - window.frame.height / 2).rounded()
+            ))
+            parent.addChildWindow(window, ordered: .above)
+        }
+        window.makeKeyAndOrderFront(nil)
     }
 
-    func windowWillClose(_ notification: Notification) { stopRecording() }
+    func windowWillClose(_ notification: Notification) {
+        stopRecording()
+        guard let window, let parent = window.parent else { return }
+        parent.removeChildWindow(window)
+        if NSApp.isActive { parent.makeKey() }
+    }
+
     func windowDidResignKey(_ notification: Notification) { stopRecording() }
 
     private func beginRecording() {
@@ -117,7 +130,8 @@ final class SettingsController: NSObject, NSWindowDelegate {
     }
 }
 
-private final class SettingsWindow: NSWindow {
+final class SettingsWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+    override func cancelOperation(_ sender: Any?) { close() }
 }

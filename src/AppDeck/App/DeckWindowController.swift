@@ -27,6 +27,9 @@ final class DeckWindowController {
         contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true
     )
     private var dockBackdrop: NSWindow?
+    private var settingsWindow: NSWindow? {
+        window.childWindows?.first { $0 is SettingsWindow }
+    }
     private var hasLauncherView = false
     private var previousApp: NSRunningApplication?
     private var previousPresentation: NSApplication.PresentationOptions?
@@ -112,6 +115,13 @@ final class DeckWindowController {
             }
             self.fadeWindows(to: 1, duration: reduced ? 0.09 : 0.16)
         }
+    }
+
+    func showSettings(_ settings: SettingsController, section: SettingsSection?) {
+        show()
+        pointerState = .idle
+        store.pressedItemID = nil
+        settings.show(over: window, section: section)
     }
 
     private func fadeWindows(to alpha: CGFloat, duration: TimeInterval, completion: @escaping @MainActor () -> Void = {}) {
@@ -289,6 +299,7 @@ final class DeckWindowController {
 
     func dismiss(reactivatePrevious: Bool = true, animated: Bool = true) {
         guard window.isVisible else { return }
+        if let settingsWindow, settingsWindow.attachedSheet == nil { settingsWindow.close() }
         pointerState = .idle
         store.pressedItemID = nil
         if animated {
@@ -417,6 +428,10 @@ final class DeckWindowController {
 
     private func handleMouseDown(_ event: NSEvent) -> NSEvent? {
         guard window.isVisible, !store.isClosing, event.window === window else { return event }
+        if let settingsWindow {
+            if settingsWindow.attachedSheet == nil { settingsWindow.close() }
+            return nil
+        }
         let pt = deckPoint(for: event)
 
         if event.type == .rightMouseDown || event.modifierFlags.contains(.control) {
@@ -836,6 +851,7 @@ final class DeckWindowController {
     }
 
     private func handleScroll(_ event: NSEvent) -> Bool {
+        if settingsWindow != nil { return true }
         guard window.isVisible, store.isPaged, !store.isClosing, !store.drag.isActive,
               case .idle = pointerState else { return false }
         if event.type == .swipe {
