@@ -38,6 +38,9 @@ final class DeckStore {
                 page = min(page, homePages.groups.count - 1)
             }
             if options.corner != oldValue.corner { hotCornerChanged?() }
+            if options.sort == .manual, oldValue.sort != .manual {
+                placeNewApps(unplacedVisibleAppIDs(in: apps))
+            }
         }
     }
     private(set) var isLoading = true
