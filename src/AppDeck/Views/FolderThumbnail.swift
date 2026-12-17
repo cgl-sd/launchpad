@@ -18,20 +18,40 @@ struct AppIconView: View {
     var miniature = false
     var displaySize: CGFloat?
     @Environment(\.displayScale) private var scale
+    @State private var loadedImage: CGImage?
+    @State private var loadedRequestKey: String?
 
     var body: some View {
         let pixels = displaySize.map { Int(($0 * scale).rounded()) }
-        if let icon = AppIcons.image(for: app, miniature: miniature, pixels: pixels) {
-            Image(decorative: icon, scale: 2)
-                .resizable()
-                .interpolation(.high)
-                .scaledToFit()
-        } else {
-            Image(systemName: "app")
-                .resizable()
-                .scaledToFit()
-                .padding(4)
-                .foregroundStyle(.secondary)
+        let requestKey = "\(miniature)|\(pixels ?? 0)|\(app.url.path)"
+        let icon = AppIcons.cachedImage(for: app, miniature: miniature, pixels: pixels)
+            ?? (loadedRequestKey == requestKey ? loadedImage : nil)
+        Group {
+            if let icon {
+                Image(decorative: icon, scale: 2)
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+            } else {
+                Image(systemName: "app")
+                    .resizable()
+                    .scaledToFit()
+                    .padding(4)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .task(id: requestKey) {
+            if let cached = AppIcons.cachedImage(for: app, miniature: miniature, pixels: pixels) {
+                loadedImage = cached
+                loadedRequestKey = requestKey
+                return
+            }
+            loadedImage = nil
+            loadedRequestKey = nil
+            let loaded = await AppIcons.imageAsync(for: app, miniature: miniature, pixels: pixels)
+            guard !Task.isCancelled else { return }
+            loadedImage = loaded
+            loadedRequestKey = requestKey
         }
     }
 }

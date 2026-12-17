@@ -579,7 +579,7 @@ struct SettingsView: View {
                 VStack(spacing: 0) {
                     ForEach(store.hiddenApps) { app in
                         SettingsRow {
-                            AppIconView(app: app).frame(width: 26, height: 26)
+                            AppIconView(app: app, displaySize: 26).frame(width: 26, height: 26)
                             Text(app.name).lineLimit(1)
                             Spacer()
                             Button("显示") { store.setHidden(false, appID: app.id) }
@@ -777,7 +777,15 @@ struct SettingsView: View {
 
     private func readLoginStatus() {
         loginLocationAllowed = LoginItemService.isInstalledInApplications
-        loginState = loginLocationAllowed ? LoginItemService.state : .off
+        guard loginLocationAllowed else {
+            loginState = .off
+            return
+        }
+        let registration = LoginItemService.refreshRegistration()
+        loginState = registration.state
+        if let issue = registration.issue {
+            showMessage(issue.localizedDescription, title: "开机自动启动", opensLoginSettings: issue.opensLoginSettings)
+        }
     }
 
     private func updateLoginItem(_ enabled: Bool) {
@@ -794,10 +802,10 @@ struct SettingsView: View {
                 showMessage(issue.localizedDescription, title: "开机自动启动", opensLoginSettings: true)
             }
         } catch let issue as LoginItemIssue {
-            loginState = LoginItemService.state
+            loginState = LoginItemService.refreshRegistration().state
             showMessage(issue.localizedDescription, title: "开机自动启动", opensLoginSettings: issue.opensLoginSettings)
         } catch {
-            loginState = LoginItemService.state
+            loginState = LoginItemService.refreshRegistration().state
             showMessage(error.localizedDescription, title: "开机自动启动")
         }
     }

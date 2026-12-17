@@ -113,7 +113,11 @@ private struct FolderNameField: View {
 
     var body: some View {
         if editing {
-            let duplicate = store.folderNameTaken(name, excluding: folder.id)
+            let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
+            let duplicate = store.folderNameTaken(trimmedName, excluding: folder.id)
+            let errorMessage: String? = trimmedName.isEmpty
+                ? "文件夹名称不能为空。"
+                : (duplicate ? String(localized: "This folder name is already in use.") : nil)
             // Measure the draft with the same font so the editor stays centered
             // as it grows. Long names scroll inside the title's width.
             Text(name.isEmpty ? " " : name)
@@ -124,7 +128,7 @@ private struct FolderNameField: View {
                 .overlay {
                     DeckTextField(
                         text: $name, isFocused: $focused,
-                        onSubmit: { if !duplicate { commit() } },
+                        onSubmit: { if errorMessage == nil { commit() } },
                         onCancel: { editing = false },
                         fontSize: 24, alignment: .center, selectAllOnFocus: true
                     )
@@ -135,8 +139,8 @@ private struct FolderNameField: View {
                 .frame(height: 41)
                 .background(.white.opacity(0.19), in: RoundedRectangle(cornerRadius: 8))
                 .overlay(alignment: .bottom) {
-                    if duplicate {
-                        Text("This folder name is already in use.")
+                    if let errorMessage {
+                        Text(errorMessage)
                             .font(.system(size: 12, weight: .medium))
                             .fixedSize()
                             .offset(y: 19)
@@ -145,7 +149,11 @@ private struct FolderNameField: View {
                 .onAppear { store.isRenamingFolder = true }
                 .onDisappear { store.isRenamingFolder = false }
                 .onChange(of: focused) { _, value in
-                    if !value { commit() }
+                    if !value, !commit() {
+                        // Keep an invalid draft editable instead of silently
+                        // dropping it when the user clicks elsewhere.
+                        DispatchQueue.main.async { focused = true }
+                    }
                 }
         } else {
             Button {
@@ -160,9 +168,11 @@ private struct FolderNameField: View {
         }
     }
 
-    private func commit() {
-        guard editing else { return }
-        store.renameFolder(folder.id, to: name)
+    @discardableResult
+    private func commit() -> Bool {
+        guard editing else { return true }
+        guard store.renameFolder(folder.id, to: name) else { return false }
         editing = false
+        return true
     }
 }

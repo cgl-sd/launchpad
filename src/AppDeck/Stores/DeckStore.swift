@@ -498,13 +498,15 @@ final class DeckStore {
         return arrangement.folders.contains { $0.id != id && $0.name.lowercased() == cleaned }
     }
 
-    func renameFolder(_ id: String, to name: String) {
+    @discardableResult
+    func renameFolder(_ id: String, to name: String) -> Bool {
         let cleaned = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleaned.isEmpty, !folderNameTaken(cleaned, excluding: id),
-              let index = arrangement.folders.firstIndex(where: { $0.id == id }) else { return }
+              let index = arrangement.folders.firstIndex(where: { $0.id == id }) else { return false }
         arrangement.folders[index].name = cleaned
         arrangement.folders[index].autoCategory = nil
         persist()
+        return true
     }
 
     func dissolveFolder(_ id: String) {

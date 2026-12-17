@@ -166,15 +166,46 @@ enum AppIcons {
     private static let cache: ImageCache = {
         let cache = ImageCache()
         cache.totalCostLimit = 18 * 1024 * 1024
-        cache.countLimit = 180
+        // Main icons plus folder miniatures for a full multi-page catalog fit
+        // without evicting each other every time a folder thumbnail is shown.
+        cache.countLimit = 300
         return cache
     }()
 
-    static func image(for app: InstalledApp, miniature: Bool, pixels: Int? = nil) -> CGImage? {
+    private static func parameters(
+        for app: InstalledApp, miniature: Bool, pixels: Int?
+    ) -> (targetPixels: Int, decodePixels: Int, key: NSString) {
         // Render at backing resolution to avoid a second downscale by SwiftUI.
         let targetPixels = min(320, max(16, pixels ?? (miniature ? 64 : 158)))
         let decodePixels = miniature ? 128 : (targetPixels > 200 ? 512 : 256)
-        let key = "\(targetPixels):\(app.url.path)" as NSString
+        return (targetPixels, decodePixels, "\(targetPixels):\(app.url.path)" as NSString)
+    }
+
+    /// Synchronous cache lookup for view bodies. A miss should be loaded via
+    /// `imageAsync(for:miniature:pixels:)` rather than decoded on the main thread.
+    static func cachedImage(for app: InstalledApp, miniature: Bool, pixels: Int? = nil) -> CGImage? {
+        cache.object(forKey: parameters(for: app, miniature: miniature, pixels: pixels).key)
+    }
+
+    /// Decodes a missing icon off the main thread and returns an immutable
+    /// image through a Sendable box. Cache hits return immediately.
+    static func imageAsync(for app: InstalledApp, miniature: Bool, pixels: Int? = nil) async -> CGImage? {
+        if let hit = cachedImage(for: app, miniature: miniature, pixels: pixels) { return hit }
+        let box = await Task.detached(priority: .userInitiated) { () -> SendableImage in
+            SendableImage(image: image(for: app, miniature: miniature, pixels: pixels))
+        }.value
+        return box.image
+    }
+
+    private struct SendableImage: @unchecked Sendable {
+        let image: CGImage?
+    }
+
+    static func image(for app: InstalledApp, miniature: Bool, pixels: Int? = nil) -> CGImage? {
+        let parameters = parameters(for: app, miniature: miniature, pixels: pixels)
+        let targetPixels = parameters.targetPixels
+        let decodePixels = parameters.decodePixels
+        let key = parameters.key
         if let image = cache.object(forKey: key) { return image }
 
         return autoreleasepool {

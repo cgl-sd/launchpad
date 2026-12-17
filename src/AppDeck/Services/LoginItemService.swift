@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import Foundation
 import ServiceManagement
 
@@ -25,6 +26,9 @@ enum LoginItemState: Equatable {
 /// and registration failures get actionable recovery messages.
 @MainActor
 enum LoginItemService {
+    private static let pathKey = "AppDeck.loginItem.path.v1"
+    private static let fingerprintKey = "AppDeck.loginItem.fingerprint.v1"
+
     static var status: SMAppService.Status { SMAppService.mainApp.status }
     static var state: LoginItemState { LoginItemState(status: status) }
 
@@ -51,8 +55,95 @@ enum LoginItemService {
         }
     }
 
-    static var isEnabled: Bool {
-        status == .enabled
+    private static let currentPath: String = {
+        Bundle.main.bundleURL.resolvingSymlinksInPath().standardizedFileURL.path
+    }()
+
+    /// A signature-independent fingerprint lets ad-hoc rebuilds at the same
+    /// path (and copies moved to a new path) be recognized as a newer identity.
+    private static let currentFingerprint: String = {
+        var hasher = SHA256()
+        if let executable = Bundle.main.executableURL, let data = try? Data(contentsOf: executable) {
+            hasher.update(data: data)
+        }
+        let info = Bundle.main.bundleURL.appendingPathComponent("Contents/Info.plist")
+        if let data = try? Data(contentsOf: info) {
+            hasher.update(data: data)
+        }
+        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+    }()
+
+    private static var storedRegistration: (path: String?, fingerprint: String?) {
+        let defaults = UserDefaults.standard
+        return (defaults.string(forKey: pathKey), defaults.string(forKey: fingerprintKey))
+    }
+
+    private static var storedRegistrationMatchesCurrent: Bool {
+        let stored = storedRegistration
+        return stored.path == currentPath && stored.fingerprint == currentFingerprint
+    }
+
+    private static func rememberCurrentRegistration() {
+        let defaults = UserDefaults.standard
+        defaults.set(currentPath, forKey: pathKey)
+        defaults.set(currentFingerprint, forKey: fingerprintKey)
+    }
+
+    private static func forgetRegistration() {
+        let defaults = UserDefaults.standard
+        defaults.removeObject(forKey: pathKey)
+        defaults.removeObject(forKey: fingerprintKey)
+    }
+
+    /// Reads the current registration and repairs the path/identity metadata
+    /// when an older copy or an updated ad-hoc build owns the login item.
+    /// Returns an actionable issue instead of showing "enabled" ambiguously.
+    static func refreshRegistration() -> (state: LoginItemState, issue: LoginItemIssue?) {
+        let current = status
+        switch current {
+        case .enabled, .requiresApproval:
+            if storedRegistrationMatchesCurrent {
+                return (LoginItemState(status: current), nil)
+            }
+            do {
+                let updated = try rebindCurrentCopy()
+                return (LoginItemState(status: updated), nil)
+            } catch let issue as LoginItemIssue {
+                let after = status
+                if after == .enabled || after == .requiresApproval {
+                    // A record exists, but it could not be attributed to this
+                    // copy. Do not present a misleading ON switch.
+                    return (.unavailable, issue)
+                }
+                return (LoginItemState(status: after), issue)
+            } catch {
+                return (.unavailable, .registrationFailed(error.localizedDescription))
+            }
+        case .notFound:
+            let stored = storedRegistration
+            // Same code identity, different old path: the prior copy owns the
+            // registration. Rebind it so moving the app keeps the user's choice.
+            if let storedPath = stored.path, storedPath != currentPath,
+               stored.fingerprint == currentFingerprint {
+                do {
+                    let updated = try rebindCurrentCopy()
+                    return (LoginItemState(status: updated), nil)
+                } catch let issue as LoginItemIssue {
+                    let after = status
+                    if after == .enabled || after == .requiresApproval {
+                        return (.unavailable, issue)
+                    }
+                    return (LoginItemState(status: after), issue)
+                } catch {
+                    return (.unavailable, .registrationFailed(error.localizedDescription))
+                }
+            }
+            return (.off, nil)
+        case .notRegistered:
+            return (.off, nil)
+        @unknown default:
+            return (.unavailable, nil)
+        }
     }
 
     /// Registers the app at its current bundle path. `SMAppService` keeps one
@@ -63,7 +154,10 @@ enum LoginItemService {
         let service = SMAppService.mainApp
         let current = service.status
         if enabled {
-            if current == .enabled || current == .requiresApproval { return current }
+            if current == .enabled || current == .requiresApproval {
+                if storedRegistrationMatchesCurrent { return current }
+                return try rebindCurrentCopy()
+            }
             do {
                 try service.register()
             } catch {
@@ -73,21 +167,60 @@ enum LoginItemService {
                 throw LoginItemIssue.registrationFailed(error.localizedDescription)
             }
             let updated = service.status
-            if updated == .enabled || updated == .requiresApproval { return updated }
-            throw LoginItemIssue.registrationFailed(String(localized: "The system did not accept the login item."))
+            guard updated == .enabled || updated == .requiresApproval else {
+                throw LoginItemIssue.registrationFailed(String(localized: "The system did not accept the login item."))
+            }
+            rememberCurrentRegistration()
+            return updated
         }
 
-        if current == .notFound || current == .notRegistered { return current }
+        if current == .notFound || current == .notRegistered {
+            forgetRegistration()
+            return current
+        }
         do {
             try service.unregister()
         } catch {
-            if service.status == .notFound || service.status == .notRegistered { return service.status }
+            if service.status == .notFound || service.status == .notRegistered {
+                forgetRegistration()
+                return service.status
+            }
             throw LoginItemIssue.unregistrationFailed(error.localizedDescription)
         }
         let updated = service.status
         if updated == .enabled || updated == .requiresApproval {
             throw LoginItemIssue.unregistrationFailed(String(localized: "The login item is still enabled."))
         }
+        forgetRegistration()
+        return updated
+    }
+
+    /// Re-registers the current copy when metadata is missing or changed.
+    /// The unregister step can only clear a record owned by the same code
+    /// identity/path; a mismatch is reported as blocked instead of being hidden.
+    private static func rebindCurrentCopy() throws -> SMAppService.Status {
+        let service = SMAppService.mainApp
+        do {
+            try service.unregister()
+        } catch {
+            let after = service.status
+            if after == .enabled || after == .requiresApproval {
+                throw LoginItemIssue.blockedByAnotherCopy
+            }
+        }
+        do {
+            try service.register()
+        } catch {
+            if service.status == .notFound {
+                throw LoginItemIssue.blockedByAnotherCopy
+            }
+            throw LoginItemIssue.registrationFailed(error.localizedDescription)
+        }
+        let updated = service.status
+        guard updated == .enabled || updated == .requiresApproval else {
+            throw LoginItemIssue.registrationFailed(String(localized: "The system did not accept the login item."))
+        }
+        rememberCurrentRegistration()
         return updated
     }
 

@@ -118,20 +118,17 @@ private struct SelectionHighlight: View {
     }
 }
 
-/// Clicks are routed by the window. Build their menus on demand instead
-/// of observing the layout and allocating menu trees for every offscreen tile.
+/// Mouse clicks use the window-level `NSHostingMenu` for the wallpaper-matched
+/// appearance. Keeping the SwiftUI context menu as well gives keyboard and
+/// VoiceOver users an accessibility path to the same item actions.
 private struct TileMenu: ViewModifier {
     let item: DeckItem
     let store: DeckStore
 
     func body(content: Content) -> some View {
-        if #available(macOS 14.4, *) {
-            content
-        } else {
-            content.contextMenu {
-                DeckItemMenu(item: item, store: store)
-                    .environment(\.colorScheme, store.menuAppearance?.name == .aqua ? .light : .dark)
-            }
+        content.contextMenu {
+            DeckItemMenu(item: item, store: store)
+                .environment(\.colorScheme, store.menuAppearance?.name == .aqua ? .light : .dark)
         }
     }
 }
