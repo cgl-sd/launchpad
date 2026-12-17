@@ -29,11 +29,6 @@ struct DeckItemMenu: View {
         } else {
             Button(String(localized: "Open folder")) { store.openFolderID = item.id }
             Divider()
-            Button(String(localized: "Rename")) {
-                store.renameOnOpen = item.id
-                store.openFolderID = item.id
-            }
-            Divider()
         }
 
         if allApps && ids.count > 1 && !hidden && !store.isSearching && !store.isBrowsingFolder {
@@ -60,7 +55,6 @@ struct DeckItemMenu: View {
             Divider()
             if let app = item.app {
                 Button(String(localized: "Get Info")) { AppActions.showInfo(app) }
-                Button(String(localized: "Rename")) { AppActions.rename(app, store: store) }
                 if AppActions.canTrash(app) {
                     Divider()
                     Button(String(localized: "Uninstall…")) { AppActions.confirmTrash(app, store: store) }

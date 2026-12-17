@@ -91,7 +91,7 @@ struct DeckView: View {
             launcher(size: size)
                 .allowsHitTesting(!store.isBrowsingFolder && displayedFolder == nil)
                 .accessibilityHidden(store.isBrowsingFolder)
-                .blur(radius: reduceMotion ? 0 : 22 * clampedProgress)
+                .scaleEffect(reduceMotion ? 1 : 1 + 0.055 * clampedProgress)
                 .opacity(max(0, 1 - clampedProgress))
 
             if let folder = activeFolder {
@@ -115,9 +115,12 @@ struct DeckView: View {
                     available: size,
                     store: store,
                     accent: accent,
-                    progress: folderProgress,
-                    isInteractive: store.openFolderID == folder.id
+                    progress: 1,
+                    isInteractive: true
                 )
+                .opacity(max(0, clampedProgress))
+                .scaleEffect(reduceMotion ? 1 : 0.94 + 0.06 * clampedProgress)
+                .allowsHitTesting(store.openFolderID == folder.id)
             }
         }
     }
@@ -130,7 +133,6 @@ struct DeckView: View {
             let captured = folderFrames[id]
             let isAlreadyShown = displayedFolder?.id == id
             displayedFolder = folder
-            store.morphingFolderID = id
             if let captured, captured.width > 1 {
                 folderSourceRect = captured
             }
@@ -141,9 +143,15 @@ struct DeckView: View {
             }
             if reduceMotion {
                 folderProgress = 1
+                store.launchingItemID = nil
             } else {
-                withAnimation(.spring(response: 0.34, dampingFraction: 0.88)) {
+                store.launchingItemID = id
+                withAnimation(.easeOut(duration: 0.20)) {
                     folderProgress = 1
+                }
+                Task { @MainActor in
+                    try? await Task.sleep(for: .milliseconds(130))
+                    if store.launchingItemID == id { store.launchingItemID = nil }
                 }
             }
         } else if let closing = displayedFolder {
@@ -153,22 +161,21 @@ struct DeckView: View {
             if reduceMotion {
                 folderProgress = 0
                 displayedFolder = nil
-                store.morphingFolderID = nil
+                store.launchingItemID = nil
             } else {
-                withAnimation(.spring(response: 0.30, dampingFraction: 0.90)) {
+                withAnimation(.easeOut(duration: 0.20)) {
                     folderProgress = 0
                 }
                 folderCloseTask = Task { @MainActor in
-                    try? await Task.sleep(for: .milliseconds(340))
+                    try? await Task.sleep(for: .milliseconds(220))
                     guard !Task.isCancelled, store.openFolderID == nil else { return }
                     displayedFolder = nil
-                    store.morphingFolderID = nil
                     folderCloseTask = nil
                 }
             }
         } else {
             folderProgress = 0
-            store.morphingFolderID = nil
+            store.launchingItemID = nil
         }
     }
 

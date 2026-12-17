@@ -54,13 +54,10 @@ final class DeckStore {
     var selectedIndex: Int?
     var selectedIDs = Set<String>()
     var selectionRect: CGRect?
-    var renameOnOpen: String?
-
     var openFolderID: String? {
         didSet {
             guard openFolderID != oldValue else { return }
             swipe.reset()
-            if openFolderID != renameOnOpen { renameOnOpen = nil }
             clearSelection()
             folderPage = 0
         }
@@ -282,7 +279,6 @@ final class DeckStore {
         folderTitleFrame = .zero
         paginationFrame = .zero
         clearSelection()
-        renameOnOpen = nil
         launchError = nil
         launchingItemID = nil
         pressedItemID = nil

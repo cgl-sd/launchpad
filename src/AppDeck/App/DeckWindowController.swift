@@ -478,8 +478,6 @@ final class DeckWindowController {
         }
         if selecting {
             pointerState = .selecting(start: pt, initial: store.selectedIDs)
-        } else if inFolder && store.drag.folderTrayFrame.contains(pt) && store.selectedIDs.isEmpty {
-            return event
         } else if !store.isPaged && store.selectedIDs.isEmpty {
             return event
         } else {
@@ -550,10 +548,10 @@ final class DeckWindowController {
             store.drag.updatePointer(pt, store: store)
             return nil
 
-        case .pressingBlank(let start, let inFolder):
+        case .pressingBlank(let start, _):
             let dx = pt.x - start.x
             let dy = pt.y - start.y
-            if !inFolder && store.isPaged && store.pageCount > 1 && abs(dx) >= 8 && abs(dx) >= abs(dy) * 0.65 {
+            if store.isPaged && store.pageCount > 1 && abs(dx) >= 8 && abs(dx) >= abs(dy) * 0.65 {
                 pointerState = .swipingBlank(
                     startX: start.x,
                     lastX: pt.x,

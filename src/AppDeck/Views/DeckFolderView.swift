@@ -276,14 +276,6 @@ private struct FolderNameField: View {
             }
             .buttonStyle(.plain)
             .help("Rename folder")
-            .onAppear {
-                if store.renameOnOpen == folder.id {
-                    store.renameOnOpen = nil
-                    name = folder.name
-                    focused = true
-                    editing = true
-                }
-            }
         }
     }
 
