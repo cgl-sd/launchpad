@@ -60,6 +60,14 @@ struct SettingsView: View {
     private let primaryInk = Color(red: 0.10, green: 0.10, blue: 0.12)
     private let secondaryInk = Color(red: 0.48, green: 0.48, blue: 0.52)
 
+    private var pagePadding: CGFloat {
+        switch navigation.section {
+        case .about: 0
+        case .advanced: 10
+        default: 18
+        }
+    }
+
     var body: some View {
         VStack(spacing: 0) {
             header
@@ -71,11 +79,11 @@ struct SettingsView: View {
                     case .appearance: appearancePage
                     case .apps: appsPage
                     case .advanced: advancedPage
-                    case .about: aboutPage
+                    case .about: aboutPage.containerRelativeFrame(.vertical)
                     }
                 }
                 .padding(.horizontal, 22)
-                .padding(.vertical, navigation.section == .advanced ? 10 : 18)
+                .padding(.vertical, pagePadding)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .id(navigation.section)
@@ -539,20 +547,11 @@ struct SettingsView: View {
 
     private var aboutPage: some View {
         VStack(spacing: 0) {
-            ZStack(alignment: .topTrailing) {
-                Image(nsImage: NSApp.applicationIconImage)
-                    .resizable()
-                    .scaledToFit()
-                    .frame(width: 76, height: 76)
-                Text("本地")
-                    .font(.system(size: 10, weight: .semibold))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 3)
-                    .background(Color.white, in: Capsule())
-                    .overlay { Capsule().strokeBorder(Color.black.opacity(0.35)) }
-                    .offset(x: 10, y: -1)
-            }
-            .padding(.top, 6)
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .scaledToFit()
+                .frame(width: 96, height: 96)
+                .accessibilityHidden(true)
 
             Text("Launchpad")
                 .font(.system(size: 27, weight: .bold))
@@ -566,24 +565,11 @@ struct SettingsView: View {
                 .background(card, in: Capsule())
                 .padding(.top, 6)
 
-            VStack(spacing: 0) {
-                aboutRow("应用标识", value: "com.cgl.appdeck")
-                SettingsDivider()
-                aboutRow("系统要求", value: "macOS 14.0 或更高")
-                SettingsDivider()
-                aboutRow("应用数据", value: "仅保存在本机")
-                SettingsDivider()
-                aboutRow("界面框架", value: "SwiftUI · AppKit")
-            }
-            .background(card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .padding(.top, 16)
-
-            Text("原生 macOS 启动台，应用排列与文件夹数据保存在本机。")
-                .font(.system(size: 11))
+            Text("还原最原汁原味的 macOS 启动台")
+                .font(.system(size: 13))
                 .foregroundStyle(secondaryInk)
                 .multilineTextAlignment(.center)
-                .padding(.horizontal, 24)
-                .padding(.top, 16)
+                .padding(.top, 24)
 
             Text("© 2026 Launchpad")
                 .font(.system(size: 11))
@@ -591,17 +577,6 @@ struct SettingsView: View {
                 .padding(.top, 6)
         }
         .frame(maxWidth: .infinity)
-    }
-
-    private func aboutRow(_ label: LocalizedStringKey, value: String) -> some View {
-        HStack {
-            Text(label)
-            Spacer()
-            Text(verbatim: value).foregroundStyle(secondaryInk)
-        }
-        .font(.system(size: 12.5))
-        .padding(.horizontal, 12)
-        .frame(height: 36)
     }
 
     private func backgroundChoice(_ title: LocalizedStringKey, selected: Bool, action: @escaping () -> Void) -> some View {

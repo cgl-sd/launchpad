@@ -139,12 +139,6 @@
 "Apps and data" = "应用与数据";
 "Rescan apps" = "重新扫描应用";
 "Scan now" = "立即扫描";
-"Local" = "本地";
-"Bundle identifier" = "应用标识";
-"System requirement" = "系统要求";
-"App data" = "应用数据";
-"UI frameworks" = "界面框架";
-"A native macOS launcher. App layout and folder data stay on this Mac." = "原生 macOS 启动台，应用排列与文件夹数据保存在本机。";
 "Done" = "完成";
 "Show hidden apps in search results" = "在搜索结果中显示隐藏应用";
 "Wallpaper opacity" = "壁纸不透明度";
