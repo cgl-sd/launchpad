@@ -330,6 +330,13 @@ struct SettingsView: View {
                     Toggle("自动补位", isOn: $store.options.autoFill)
                         .labelsHidden().toggleStyle(.switch).tint(accent)
                 }
+                SettingsDivider()
+                SettingsRow {
+                    Text("自动整理")
+                    Spacer()
+                    Button("立即整理") { store.organize() }
+                        .buttonStyle(SettingsPillButtonStyle(prominent: false, accent: accent))
+                }
             }
 
             VStack(spacing: 0) {
