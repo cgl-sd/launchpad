@@ -241,8 +241,8 @@ private struct FolderNameField: View {
                 .frame(minWidth: 36)
                 .padding(.horizontal, 3)
                 .overlay {
-                    WhiteCursorTextField(
-                        placeholder: "", text: $name, isFocused: $focused,
+                    DeckTextField(
+                        text: $name, isFocused: $focused,
                         onSubmit: { if !duplicate { commit() } },
                         onCancel: { editing = false },
                         fontSize: 24, alignment: .center, selectAllOnFocus: true

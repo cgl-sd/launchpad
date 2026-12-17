@@ -382,19 +382,6 @@ final class DeckWindowController {
             observers.append((center, observer))
         }
 
-        // Enforce a crisp white insertion cursor whenever the search field editor activates.
-        let editObserver = NotificationCenter.default.addObserver(
-            forName: NSText.didBeginEditingNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let textView = self?.window.firstResponder as? NSTextView else { return }
-                textView.insertionPointColor = .white
-            }
-        }
-        observers.append((.default, editObserver))
-
         let events: [(NSEvent.EventTypeMask, (NSEvent) -> NSEvent?)] = [
             (.keyDown, { [weak self] in self?.handleKey($0) }),
             ([.leftMouseDown, .rightMouseDown], { [weak self] in self?.handleMouseDown($0) }),
@@ -450,16 +437,11 @@ final class DeckWindowController {
             return nil
         }
 
-        // Let the search bar & more button handle clicks natively, and ensure white cursor.
+        // Let the search bar & more button handle clicks natively.
         if !store.isBrowsingFolder && store.searchBarFrame.insetBy(dx: -4, dy: -4).contains(pt) {
             let moreArea = pt.x >= store.searchBarFrame.maxX - 42
             if !moreArea {
                 NotificationCenter.default.post(name: .focusDeckSearch, object: nil)
-            }
-            DispatchQueue.main.async { [weak self] in
-                if let tv = self?.window.firstResponder as? NSTextView {
-                    tv.insertionPointColor = .white
-                }
             }
             return event
         }
@@ -781,11 +763,6 @@ final class DeckWindowController {
         if modifiers == .command, event.charactersIgnoringModifiers?.lowercased() == "f" {
             store.openFolderID = nil
             NotificationCenter.default.post(name: .focusDeckSearch, object: nil)
-            DispatchQueue.main.async { [weak self] in
-                if let tv = self?.window.firstResponder as? NSTextView {
-                    tv.insertionPointColor = .white
-                }
-            }
             return nil
         }
 
@@ -838,12 +815,6 @@ final class DeckWindowController {
            !chars.isEmpty {
             store.query.append(chars)
             NotificationCenter.default.post(name: .focusDeckSearch, object: nil)
-            DispatchQueue.main.async { [weak self] in
-                if let tv = self?.window.firstResponder as? NSTextView {
-                    tv.insertionPointColor = .white
-                    tv.setSelectedRange(NSRange(location: tv.string.count, length: 0))
-                }
-            }
             return nil
         }
 
