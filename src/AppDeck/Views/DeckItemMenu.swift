@@ -36,7 +36,7 @@ struct DeckItemMenu: View {
             Divider()
         }
 
-        if allApps && !hidden && !store.isSearching && !store.isBrowsingFolder {
+        if allApps && ids.count > 1 && !hidden && !store.isSearching && !store.isBrowsingFolder {
             Button(String(localized: "Create New Folder")) {
                 if let id = store.groupApps(ids) { store.openFolderID = id }
             }

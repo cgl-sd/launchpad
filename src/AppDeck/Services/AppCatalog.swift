@@ -140,7 +140,7 @@ enum AppIcons {
             let index = representation(in: source, pixels: pixels)
             if let direct = CGImageSourceCreateImageAtIndex(source, index, [
                 kCGImageSourceShouldCache: false
-            ] as CFDictionary) {
+            ] as CFDictionary), normalized(direct) != nil {
                 return direct
             }
         }

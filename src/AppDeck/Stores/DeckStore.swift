@@ -159,6 +159,7 @@ final class DeckStore {
     var canArrange: Bool { !isSearching }
     var draggingFolder: Bool { draggingItemID?.hasPrefix("folder:") == true }
     var hiddenApps: [InstalledApp] { apps.filter { hiddenIDs.contains($0.id) } }
+    private var visibleAppIDs: Set<String> { Set(apps.filter { !hiddenIDs.contains($0.id) }.map(\.id)) }
     var columns: Int { isBrowsingFolder ? folderColumns : homeColumns }
     var capacity: Int { isBrowsingFolder ? folderCapacity : homeCapacity }
 
@@ -243,6 +244,8 @@ final class DeckStore {
         if let cached = AppCatalog.cachedApps(sources: options.extraSources) {
             apps = cached
             isLoading = false
+            placeNewApps(unplacedVisibleAppIDs(in: cached))
+            normalizeFoldersIfNeeded()
         }
         refresh()
     }
@@ -254,9 +257,18 @@ final class DeckStore {
         refreshTask = Task { [weak self] in
             let result = await Task.detached(priority: .userInitiated) { AppCatalog.scan(extraFolders: sources) }.value
             guard !Task.isCancelled else { return }
+            let previousIDs = Set(self?.apps.map(\.id) ?? [])
             if self?.apps != result {
                 self?.apps = result
                 Task.detached(priority: .utility) { AppCatalog.save(result, sources: sources) }
+                if let self {
+                    let unplaced = self.unplacedVisibleAppIDs(in: result)
+                    // With no previous catalog, only genuinely unplaced apps are new;
+                    // this preserves the alphabetical first-run order.
+                    let candidates = previousIDs.isEmpty ? unplaced : unplaced.filter { !previousIDs.contains($0) }
+                    self.placeNewApps(candidates)
+                }
+                self?.normalizeFoldersIfNeeded()
             }
             self?.isLoading = false
             self?.refreshTask = nil
@@ -414,6 +426,7 @@ final class DeckStore {
         page = 0
         options.sort = .manual
         persist()
+        normalizeFoldersIfNeeded()
     }
 
     func createFolder(containing appID: String, nextTo targetID: String? = nil, open: Bool = true) {
@@ -421,12 +434,13 @@ final class DeckStore {
     }
 
     @discardableResult
-    func createFolderReturningID(containing appID: String, nextTo targetID: String? = nil, open: Bool = true) -> String {
+    func createFolderReturningID(containing appID: String, nextTo targetID: String? = nil, open: Bool = true) -> String? {
+        guard let targetID, targetID != appID else { return nil }
         var pages = homePages
         let id = "folder:" + UUID().uuidString
-        let members = targetID.map { [$0, appID] } ?? [appID]
-        if targetID != nil { pages.remove(appID) }
-        let anchor = targetID ?? appID
+        let members = [targetID, appID]
+        pages.remove(appID)
+        let anchor = targetID
         if pages.page(of: anchor) != nil {
             pages.replace(anchor, with: [id])
         } else {
@@ -657,6 +671,16 @@ final class DeckStore {
     }
 
     private func savePages(_ layout: DeckPages, following id: String? = nil) {
+        var layout = layout
+        let incomplete = arrangement.folders.filter { folder in
+            folder.appIDs.lazy.filter(visibleAppIDs.contains).count < 2
+        }
+        if !incomplete.isEmpty {
+            let incompleteIDs = Set(incomplete.map(\.id))
+            for folder in incomplete { layout.replace(folder.id, with: folder.appIDs) }
+            arrangement.folders.removeAll { incompleteIDs.contains($0.id) }
+            if let openFolderID, incompleteIDs.contains(openFolderID) { self.openFolderID = nil }
+        }
         let visible = layout.groups.flatMap { $0 }
         let active = Set(visible + arrangement.folders.flatMap(\.appIDs))
         // Retain unavailable apps for a later rescan or unhide.
@@ -708,6 +732,55 @@ final class DeckStore {
         for index in arrangement.folders.indices {
             arrangement.folders[index].appIDs.removeAll { $0 == id }
         }
+    }
+
+    /// A folder needs at least two visible members; otherwise its last icon
+    /// takes the folder's grid slot and any hidden or unavailable members stay
+    /// in the order so they can reappear later.
+    private func normalizeFoldersIfNeeded() {
+        guard arrangement.folders.contains(where: { folder in
+            folder.appIDs.lazy.filter(visibleAppIDs.contains).count < 2
+        }) else { return }
+        savePages(homePages)
+    }
+
+    private func unplacedVisibleAppIDs(in list: [InstalledApp]) -> [String] {
+        let placed = Set(arrangement.order).union(arrangement.folders.flatMap(\.appIDs))
+        return list.filter { !hiddenIDs.contains($0.id) && !placed.contains($0.id) }.map(\.id)
+    }
+
+    /// Put newly discovered apps after the first page's existing icons. Once no
+    /// first-page slot is left they continue at the end of the layout.
+    private func placeNewApps(_ ids: [String]) {
+        guard options.sort == .manual, !ids.isEmpty else { return }
+        let incoming = Set(ids)
+        let oldItems = homeItems.filter { !incoming.contains($0.id) }
+        guard !oldItems.isEmpty else { return }
+
+        // A reset layout keeps its implicit alphabetical order outside
+        // arrangement.order; materialize it before inserting at a visible slot.
+        let oldItemIDs = Set(oldItems.map(\.id))
+        if oldItems.contains(where: { !arrangement.order.contains($0.id) }) {
+            let inactive = arrangement.order.filter { !oldItemIDs.contains($0) }
+            arrangement.order = oldItems.map(\.id) + inactive
+        }
+
+        let firstPageCount = pageRanges(for: oldItems, capacity: homeCapacity, home: true).first?.count ?? 0
+        let free = max(0, homeCapacity - firstPageCount)
+        let placedCount = min(free, ids.count)
+        if placedCount > 0 {
+            let placement = Array(ids.prefix(placedCount))
+            if firstPageCount < oldItems.count,
+               let boundary = arrangement.order.firstIndex(of: oldItems[firstPageCount].id) {
+                arrangement.order.insert(contentsOf: placement, at: boundary)
+            } else {
+                arrangement.order.append(contentsOf: placement)
+            }
+        }
+        if placedCount < ids.count {
+            arrangement.order.append(contentsOf: ids.dropFirst(placedCount))
+        }
+        savePages(homePages)
     }
 
     private func persist() {
@@ -822,12 +895,13 @@ extension DeckStore {
             arrangement.folders[index].appIDs.append(contentsOf: ids)
             result = destination
         } else {
-            guard pages.page(of: anchor) != nil,
+            let members = target.map { [$0] + ids } ?? ids
+            guard members.count >= 2,
+                  pages.page(of: anchor) != nil,
                   target == nil || (!ids.contains(anchor) && apps.contains { $0.id == anchor }) else { return nil }
             result = "folder:" + UUID().uuidString
             for id in ids where id != anchor { pages.remove(id) }
             pages.replace(anchor, with: [result])
-            let members = target.map { [$0] + ids } ?? ids
             for id in members { detachFromFolders(id) }
             let name = arrangement.nextFolderName()
             arrangement.folders.append(AppFolder(id: result, name: name, appIDs: members))
@@ -850,6 +924,7 @@ extension DeckStore {
         hiddenIDs.formUnion(ids)
         defaults.set(Array(hiddenIDs).sorted(), forKey: "AppDeck.hidden.v1")
         clearSelection()
+        normalizeFoldersIfNeeded()
     }
 
     func openApps(_ apps: [InstalledApp]) {
@@ -920,5 +995,6 @@ extension DeckStore {
         options.sort = previous.sort
         page = previous.page
         persist()
+        normalizeFoldersIfNeeded()
     }
 }
