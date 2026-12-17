@@ -131,7 +131,6 @@ final class DeckStore {
 
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
-    @ObservationIgnored private var lastSuccessfulScan = Date.distantPast
     @ObservationIgnored private var edgePagingTask: Task<Void, Never>?
     @ObservationIgnored private var edgePagingDirection = 0
     @ObservationIgnored private var mergeTask: Task<Void, Never>?
@@ -251,7 +250,7 @@ final class DeckStore {
     }
 
     func refresh(force: Bool = false) {
-        guard force || (refreshTask == nil && Date().timeIntervalSince(lastSuccessfulScan) >= 8) else { return }
+        guard force || refreshTask == nil else { return }
         refreshTask?.cancel()
         let sources = options.extraSources
         refreshTask = Task { [weak self] in
@@ -272,7 +271,6 @@ final class DeckStore {
             }
             self?.isLoading = false
             self?.refreshTask = nil
-            self?.lastSuccessfulScan = Date()
         }
     }
 
@@ -294,6 +292,8 @@ final class DeckStore {
         clearDragState()
         if !options.rememberPage { page = 0 }
         showCount += 1
+        // New apps may be installed or dragged into /Applications between
+        // presentations; always reconcile the catalog when the launcher opens.
         refresh()
     }
 
