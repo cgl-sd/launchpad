@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Create a matched ZIP and signed feed. Attach both to the same stable GitHub Release.
+# Build one app for the Sparkle ZIP and the drag-to-install disk image.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -32,4 +32,6 @@ test "$(xmllint --xpath 'string(//item/*[local-name()="version"])' "$feed")" = "
 test "$(xmllint --xpath 'string(//enclosure/@url)' "$feed")" = "$base${zip##*/}"
 signature="$(xmllint --xpath 'string(//enclosure/@*[local-name()="edSignature"])' "$feed")"
 "${sparkle[0]}/sign_update" --ed-key-file "$key" --verify "$zip" "$signature"
-printf 'Attach both files to v%s before marking it latest:\n%s\n%s\n' "$version" "$zip" "$feed"
+dmg="$out/Launchpad-$version-macOS-arm64.dmg"
+bash script/package_dmg.sh "$out"
+printf 'Attach all three files to v%s before marking it latest:\n%s\n%s\n%s\n' "$version" "$dmg" "$zip" "$feed"
