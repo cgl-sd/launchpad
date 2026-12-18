@@ -5,6 +5,9 @@ import SwiftUI
 @MainActor
 enum AppDeckApp {
     static func main() {
+        if let command = LoginItemCommand.requested(from: CommandLine.arguments) {
+            exit(LoginItemCommand.run(command))
+        }
         let app = NSApplication.shared
         let delegate = AppDelegate()
         app.delegate = delegate

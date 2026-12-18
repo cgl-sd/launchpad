@@ -255,3 +255,68 @@ enum LoginItemIssue: LocalizedError, Equatable {
         }
     }
 }
+
+/// Recovery entry points used by the release/update checks (and by anyone who
+/// needs to inspect the login item without opening the settings window).
+/// Enabling is restricted to the installed Applications copy; status and
+/// disabling must also work from an old path so a stale entry can be removed.
+@MainActor
+enum LoginItemCommand {
+    enum Action {
+        case status, enable, disable
+    }
+
+    static func requested(from arguments: [String]) -> Action? {
+        if arguments.contains("--login-item-status") { return .status }
+        if arguments.contains("--login-item-enable") { return .enable }
+        if arguments.contains("--login-item-disable") { return .disable }
+        return nil
+    }
+
+    static func run(_ action: Action) -> Int32 {
+        _ = NSApplication.shared
+        NSApp.setActivationPolicy(.prohibited)
+        let bundle = Bundle.main.bundleURL.path
+        let installed = LoginItemService.isInstalledInApplications
+        do {
+            switch action {
+            case .status:
+                let current = LoginItemService.status
+                let registration = installed
+                    ? LoginItemService.refreshRegistration()
+                    : (state: LoginItemState(status: current), issue: nil as LoginItemIssue?)
+                let issue = registration.issue.map { " issue=\($0)" } ?? ""
+                print("login-item: state=\(registration.state) status=\(description(current)) raw=\(current.rawValue) inApplications=\(installed) bundle=\(bundle)\(issue)")
+                return 0
+            case .enable:
+                guard installed else {
+                    fputs("login-item: error=Install Launchpad in /Applications (or ~/Applications) before enabling.\n", stderr)
+                    return 2
+                }
+                let updated = try LoginItemService.setEnabled(true)
+                print("login-item: enabled state=\(LoginItemState(status: updated)) bundle=\(bundle)")
+                return updated == .requiresApproval ? 3 : 0
+            case .disable:
+                let updated = try LoginItemService.setEnabled(false)
+                print("login-item: disabled state=\(LoginItemState(status: updated)) bundle=\(bundle)")
+                return 0
+            }
+        } catch let issue as LoginItemIssue {
+            fputs("login-item: error=\(issue.localizedDescription)\n", stderr)
+            return 1
+        } catch {
+            fputs("login-item: error=\(error.localizedDescription)\n", stderr)
+            return 1
+        }
+    }
+
+    private static func description(_ status: SMAppService.Status) -> String {
+        switch status {
+        case .notRegistered: "notRegistered"
+        case .enabled: "enabled"
+        case .requiresApproval: "requiresApproval"
+        case .notFound: "notFound"
+        @unknown default: "unknown"
+        }
+    }
+}
