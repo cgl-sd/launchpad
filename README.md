@@ -18,10 +18,6 @@ Launchpad 把熟悉的启动台带回 macOS 26 和 27。
 xattr -d com.apple.quarantine /Applications/Launchpad.app
 ```
 
-## 更新
-
-从 1.1.1 或更早版本升级时，请先退出 Launchpad，手动安装一次新版。从 1.2.0 起，Launchpad 会在后台检查并下载更新，验签通过后在退出时安装。也可以在「设置 → 关于」点击「检查更新」，下载后选择「安装并重启」。
-
 ## 界面预览
 
 | 打开应用 | 滑动翻页 |
