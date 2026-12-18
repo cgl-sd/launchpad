@@ -36,6 +36,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             NSApp.applicationIconImage = icon
         }
         installAppMenu()
+        UpdateChecker.shared.start()
         let hotkey = GlobalHotkey(shortcut: deck.store.options.shortcut) { [weak self] in
             guard let self, !self.settings.isRecordingShortcut else { return }
             self.deck.toggle()

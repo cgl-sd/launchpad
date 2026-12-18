@@ -27,7 +27,7 @@ if ! /usr/bin/xcrun --find swift >/dev/null 2>&1; then
     fi
 fi
 
-build_args=(build --disable-sandbox -c release)
+build_args=(build --disable-sandbox --cache-path "$build_cache/cache" -c release)
 # Standalone Command Line Tools 27 can ship without the SwiftUI @State macro
 # plugin. Prefer their bundled macOS 26 SDK in that configuration only.
 sdk_path="$(/usr/bin/xcrun --sdk macosx --show-sdk-path)"
@@ -44,6 +44,14 @@ install -m 755 "$binary_dir/AppDeck" "$executable"
 rm -f "$app/Contents/MacOS/AppDeck" "$app/Contents/Resources/AppDeck.icns"
 cp Resources/Info.plist "$app/Contents/Info.plist"
 cp -R Resources/zh-Hans.lproj "$app/Contents/Resources/"
+
+# Preserve the framework's version symlinks and signed updater helpers.
+sparkle=("$build_cache"/artifacts/*/Sparkle)
+framework="$app/Contents/Frameworks/Sparkle.framework"
+mkdir -p "$app/Contents/Frameworks"
+if [[ -d "$framework" ]]; then rm -rf "$framework"; fi
+ditto "${sparkle[0]}/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework" "$framework"
+cp "${sparkle[0]}/LICENSE" "$app/Contents/Resources/Sparkle-LICENSE.txt"
 
 icon="$build_cache/Launchpad.icns"
 if [[ ! -f "$icon" || src/Tools/MakeIcon.swift -nt "$icon" ]]; then

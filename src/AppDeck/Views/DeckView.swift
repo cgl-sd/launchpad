@@ -175,7 +175,14 @@ struct DeckView: View {
         )
 
         return VStack(spacing: 0) {
-            DeckSearchBar(store: store, active: $searchActive).padding(.bottom, searchGap)
+            DeckSearchBar(store: store, active: $searchActive)
+                .padding(.bottom, searchGap)
+                .overlay(alignment: .bottom) {
+                    InlineUpdateControls(inLauncher: true, accent: accent)
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(ink)
+                        .frame(height: searchGap)
+                }
             DeckGrid(store: store, metrics: metrics, accent: accent, pageInset: sides)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .offset(x: -1)

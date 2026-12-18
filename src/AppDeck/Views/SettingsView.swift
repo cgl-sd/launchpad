@@ -13,7 +13,6 @@ final class ShortcutRecording {
 @MainActor @Observable
 final class SettingsNavigation {
     var section: SettingsSection = .general
-    let updates = UpdateChecker()
     var presentationCount = 0
 }
 
@@ -199,7 +198,7 @@ struct SettingsView: View {
 
     private var footer: some View {
         HStack(spacing: 10) {
-            Text(navigation.section == .about ? "© 2026 Launchpad" : "Launchpad \(navigation.updates.installedVersion)")
+            Text(navigation.section == .about ? "© 2026 Launchpad" : "Launchpad \(UpdateChecker.installedVersion)")
                 .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(secondaryInk)
             Spacer()
@@ -679,43 +678,18 @@ struct SettingsView: View {
                 .foregroundStyle(secondaryInk)
                 .padding(.top, 6)
 
-            updateControls
-                .padding(.top, 22)
+            Text(UpdateChecker.installedVersion)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(secondaryInk)
+                .padding(.top, 16)
+
+            InlineUpdateControls(inLauncher: false, accent: accent)
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(secondaryInk)
+                .frame(height: 24)
+                .padding(.top, 8)
         }
         .frame(maxWidth: .infinity)
-    }
-
-    private var updateControls: some View {
-        let updates = navigation.updates
-        return VStack(spacing: 12) {
-            HStack(spacing: 6) {
-                Text(updates.installedVersion)
-                switch updates.status {
-                case .current: Text("· 已是最新版")
-                case .available(let tag): Text("· 发现新版本 \(tag)")
-                case .failed(let reason): Text("· \(reason)")
-                case .idle, .checking: EmptyView()
-                }
-            }
-            .font(.system(size: 12, weight: .medium))
-            .foregroundStyle(secondaryInk)
-            .accessibilityElement(children: .combine)
-
-            if case .available = updates.status {
-                Link("前往 GitHub 下载", destination: UpdateChecker.releasesPage)
-                    .buttonStyle(SettingsPillButtonStyle(prominent: true, accent: accent))
-            } else {
-                HStack(spacing: 10) {
-                    Button(updates.status == .checking ? "正在检查…" : "检查更新") { updates.check() }
-                        .buttonStyle(SettingsPillButtonStyle(prominent: false, accent: accent))
-                        .disabled(updates.status == .checking)
-                    if case .failed = updates.status {
-                        Link("查看发布页", destination: UpdateChecker.releasesPage)
-                            .foregroundStyle(accent)
-                    }
-                }
-            }
-        }
     }
 
     private func backgroundChoice(_ title: LocalizedStringKey, selected: Bool, action: @escaping () -> Void) -> some View {

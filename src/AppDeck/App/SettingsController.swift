@@ -3,7 +3,7 @@ import Carbon
 import SwiftUI
 
 enum SettingsDestination {
-    case general, apps, updates
+    case general, apps
 }
 
 @MainActor
@@ -26,9 +26,6 @@ final class SettingsController: NSObject, NSWindowDelegate {
         switch section {
         case .general: navigation.section = .general
         case .apps: navigation.section = .apps
-        case .updates:
-            navigation.section = .about
-            navigation.updates.check()
         case nil: break
         }
         if window == nil {

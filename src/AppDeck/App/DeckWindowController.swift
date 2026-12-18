@@ -445,6 +445,13 @@ final class DeckWindowController {
             return nil
         }
 
+        // Inline update actions occupy the gap immediately below the search bar.
+        let search = store.searchBarFrame
+        if !store.isBrowsingFolder, UpdateChecker.shared.showsLauncherStatus,
+           CGRect(x: search.minX, y: search.maxY, width: search.width, height: 29).contains(pt) {
+            return event
+        }
+
         // Let the search bar & more button handle clicks natively.
         if !store.isBrowsingFolder && store.searchBarFrame.insetBy(dx: -4, dy: -4).contains(pt) {
             let moreArea = pt.x >= store.searchBarFrame.maxX - 42
