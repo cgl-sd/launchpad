@@ -67,7 +67,7 @@ struct DeckFolderPanel: View {
             FolderNameField(folder: folder, store: store)
                 .font(.system(size: 26, weight: .medium))
                 .frame(width: min(layout.trayRect.width, 420), height: 35)
-                .position(layout.titleCenter)
+                // Measure before position expands the view to the full panel.
                 .background {
                     GeometryReader { geometry in
                         let frame = geometry.frame(in: .named("deckRoot"))
@@ -78,6 +78,7 @@ struct DeckFolderPanel: View {
                     }
                 }
                 .onDisappear { store.folderTitleFrame = .zero }
+                .position(layout.titleCenter)
 
             VStack(spacing: 0) {
                 DeckGrid(
