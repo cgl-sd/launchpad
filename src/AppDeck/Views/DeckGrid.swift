@@ -278,14 +278,17 @@ private extension DeckItem {
 
 struct DeckPagination: View {
     let store: DeckStore
+    var folderPageCount: Int?
 
     var body: some View {
+        // While the folder fades out, the store's active page is already the launcher's.
+        let pageCount = folderPageCount ?? store.pageCount
         Group {
-            if store.pageCount > 1 {
-                let page = store.currentPage
-                if store.pageCount <= 15 {
+            if pageCount > 1 {
+                let page = folderPageCount == nil ? store.currentPage : min(store.folderPage, pageCount - 1)
+                if pageCount <= 15 {
                     HStack(spacing: 0) {
-                        ForEach(0..<store.pageCount, id: \.self) { index in
+                        ForEach(0..<pageCount, id: \.self) { index in
                             Button { store.setPage(index) } label: {
                                 Circle()
                                     .fill(.white.opacity(index == page ? 0.94 : 0.35))
@@ -300,28 +303,30 @@ struct DeckPagination: View {
                     }
                 } else {
                     HStack(spacing: 12) {
-                        pageButton(-1, page: page)
-                        Text("Page \(page + 1) of \(store.pageCount)")
+                        pageButton(-1, page: page, count: pageCount)
+                        Text("Page \(page + 1) of \(pageCount)")
                             .font(.system(size: 12, weight: .medium, design: .monospaced))
                             .foregroundStyle(.secondary)
-                        pageButton(1, page: page)
+                        pageButton(1, page: page, count: pageCount)
                     }
                 }
             }
         }
         .background {
-            GeometryReader { geometry in
-                let frame = geometry.frame(in: .named("deckRoot"))
-                Color.clear
-                    .onChange(of: store.showCount, initial: true) { store.paginationFrame = frame }
-                    .onChange(of: frame) { _, updated in store.paginationFrame = updated }
+            if folderPageCount == nil || store.isBrowsingFolder {
+                GeometryReader { geometry in
+                    let frame = geometry.frame(in: .named("deckRoot"))
+                    Color.clear
+                        .onChange(of: store.showCount, initial: true) { store.paginationFrame = frame }
+                        .onChange(of: frame) { _, updated in store.paginationFrame = updated }
+                }
             }
         }
     }
 
-    private func pageButton(_ offset: Int, page: Int) -> some View {
+    private func pageButton(_ offset: Int, page: Int, count: Int) -> some View {
         let destination = page + offset
-        let enabled = (0..<store.pageCount).contains(destination)
+        let enabled = (0..<count).contains(destination)
         return Button { store.setPage(destination) } label: {
             Image(systemName: offset < 0 ? "chevron.left" : "chevron.right")
                 .font(.system(size: 12, weight: .semibold))

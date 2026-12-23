@@ -63,7 +63,8 @@ final class DeckStore {
             guard openFolderID != oldValue else { return }
             swipe.reset()
             clearSelection()
-            folderPage = 0
+            // The outgoing panel still renders this page during its fade-out.
+            if openFolderID != nil { folderPage = 0 }
         }
     }
     var folderPage = 0

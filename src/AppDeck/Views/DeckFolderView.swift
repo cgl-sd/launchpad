@@ -6,7 +6,7 @@ struct FolderTrayLayout {
     let titleCenter: CGPoint
     let gridFrame: CGRect
     let metrics: DeckGridMetrics
-    let hasPagination: Bool
+    let pageCount: Int
 
     init(memberCount: Int, available: CGSize, store: DeckStore) {
         let width = min(1450, max(1, available.width * 0.875))
@@ -21,8 +21,8 @@ struct FolderTrayLayout {
             iconSize: icon, columnWidth: 112, folder: true,
             preferredColumns: columns, preferredRows: rows
         )
-        let hasPagination = memberCount > metrics.capacity
-        let paginationHeight: CGFloat = hasPagination ? 37 : 0
+        pageCount = max(1, (memberCount + metrics.capacity - 1) / metrics.capacity)
+        let paginationHeight: CGFloat = pageCount > 1 ? 37 : 0
         let trayHeight = gridHeight + paginationHeight + 35
         let titleHeight: CGFloat = 35
         let titleGap: CGFloat = 28
@@ -43,7 +43,6 @@ struct FolderTrayLayout {
             height: gridHeight
         )
         self.metrics = metrics
-        self.hasPagination = hasPagination
     }
 }
 
@@ -90,8 +89,8 @@ struct DeckFolderPanel: View {
                 )
                 .frame(width: layout.trayRect.width, height: layout.gridFrame.height)
                 .offset(x: -1)
-                if layout.hasPagination {
-                    DeckPagination(store: store)
+                if layout.pageCount > 1 {
+                    DeckPagination(store: store, folderPageCount: layout.pageCount)
                         .frame(height: 37)
                 }
             }
