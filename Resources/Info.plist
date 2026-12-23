@@ -10,8 +10,8 @@
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundleName</key><string>Launchpad</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>1.3.1</string>
-    <key>CFBundleVersion</key><string>6</string>
+    <key>CFBundleShortVersionString</key><string>1.3.2</string>
+    <key>CFBundleVersion</key><string>7</string>
     <key>SUFeedURL</key><string>https://github.com/cgl-sd/launchpad/releases/latest/download/appcast.xml</string>
     <key>SUPublicEDKey</key><string>sV2t9bG64VnRJQrWmXKmwJZddareuKxefrcE48b/8Y4=</string>
     <key>SUEnableAutomaticChecks</key><true/>
